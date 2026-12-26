@@ -24,6 +24,10 @@ import {
   buildSnapshotFromObjectRows,
   normalizeSnapshotByFabricType,
 } from "../utils/snapshotLayerRouting";
+import { freshBoardIdentity, makePortableBoard, validatePortableBoard, projectObjects, MAX_PROJECT_BYTES } from "../utils/portableBoard";
+import { importPdfSnapshot } from "../utils/pdfImport";
+import { shapePath, isShapeTool, type ShapeTool } from "../utils/shapePath";
+import { planPdfPages } from "../utils/pdfPages";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {
   getLocalCanvasSnapshot,
@@ -31,6 +35,7 @@ import {
 } from "../utils/localCanvasStore";
 import { v4 as uuidv4 } from "uuid";
 import {
+  db,
   pushChanges,
   pushChangesDebounced,
   fetchCanvasObjectsFromSupabase,
@@ -159,6 +164,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const activeToolRef = useRef<Tool>("pencil");
   const isImageDeleteModeRef = useRef(false);
   const pencilColorRef = useRef<string>(DEFAULT_PENCIL_COLOR);
+  const pencilWidthRef = useRef(3);
   const textFontSizeRef = useRef<TextSizeOption>(DEFAULT_TEXT_SIZE);
   const bindITextSizeOnTextChangeRef = useRef<(t: EditableTextObject) => void | null>(null);
   const pendingImageStorageDeletesRef = useRef<Set<string>>(new Set());
@@ -183,8 +189,12 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const [defaultWorkName, setDefaultWorkName] = useState("MyBoard");
   const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+  const projectInputRef = useRef<HTMLInputElement | null>(null);
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const logicalBoardWidthRef = useRef(0);
   const [saveSuccessTick, setSaveSuccessTick] = useState(0);
-  const { inputBcp47, isTextRtl } = useLocale();
+  const { inputBcp47, isTextRtl, t } = useLocale();
   const textInputLocaleRef = useRef({ bcp47: inputBcp47, rtl: isTextRtl });
   const { appearance, setAppearance } = useAppearance();
   const { request: requestSavedWorksRefresh, publishCreated: publishSavedWorkCreated } =
@@ -454,9 +464,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
       context.fillStyle = "#ffffff";
       context.fillRect(0, 0, width, height);
-      context.drawImage(imgCanvas.lowerCanvasEl, 0, 0);
-      context.drawImage(textCanvas.lowerCanvasEl, 0, 0);
-      context.drawImage(drawCanvas.lowerCanvasEl, 0, 0);
+      context.drawImage(imgCanvas.lowerCanvasEl, 0, 0, width, height);
+      context.drawImage(textCanvas.lowerCanvasEl, 0, 0, width, height);
+      context.drawImage(drawCanvas.lowerCanvasEl, 0, 0, width, height);
       exportCanvas.toBlob((blob) => {
         if (!blob) {
           reject(new Error("Failed to export preview blob"));
@@ -850,6 +860,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           ? snapshot.canvasHeight
           : drawCanvas.getHeight();
 
+      logicalBoardWidthRef.current = restoredWidth;
       imgCanvas.setDimensions({ width: restoredWidth, height: restoredHeight });
       textCanvas.setDimensions({ width: restoredWidth, height: restoredHeight });
       drawCanvas.setDimensions({ width: restoredWidth, height: restoredHeight });
@@ -900,6 +911,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           undoStackRef.current = [];
         }
         redoStackRef.current = [];
+      setCanRedo(false);
         setCanUndo(false);
       }
       suppressHistoryUntilRef.current = Date.now() + 400;
@@ -913,6 +925,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     }
     const current = undoStackRef.current.pop();
     if (current) redoStackRef.current.push(current);
+    setCanRedo(redoStackRef.current.length > 0);
     const prev = undoStackRef.current[undoStackRef.current.length - 1];
     if (!prev) {
       return;
@@ -934,6 +947,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     if (isLoadingDrawingRef.current) return;
     const next = redoStackRef.current.pop();
     if (!next) return;
+    setCanRedo(redoStackRef.current.length > 0);
     isLoadingDrawingRef.current = true;
     try {
       await loadDrawing(next, { skipHistorySeed: true });
@@ -1125,13 +1139,11 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       obj.setCoords();
     };
 
-    const recalcDocumentHeight = (forcedWidth?: number) => {
+    const recalcDocumentHeight = () => {
       const measuredWidth = boardContainerRef.current?.clientWidth ?? 0;
-      const preferredWidth = forcedWidth ?? measuredWidth;
-      const width = Math.max(
-        320,
-        Math.floor(preferredWidth > 0 ? preferredWidth : window.innerWidth * 0.8),
-      );
+      const displayWidth = Math.max(1, measuredWidth || Math.floor(window.innerWidth * 0.8));
+      const width = logicalBoardWidthRef.current || Math.max(320, displayWidth);
+      logicalBoardWidthRef.current = width;
       const minHeight = getMinDocumentHeightForWidth(width);
       const contentBottom = getLowestContentBottom();
       const nextHeight = Math.max(
@@ -1139,14 +1151,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         Math.ceil(contentBottom + DOCUMENT_BOTTOM_PADDING),
       );
 
-      imgCanvas.setDimensions({ width, height: nextHeight });
-      // Текстовый слой всегда равен размеру документа (фоновому слою).
-      textCanvas.setDimensions({ width: imgCanvas.getWidth(), height: imgCanvas.getHeight() });
-      drawCanvas.setDimensions({ width, height: nextHeight });
-      imgCanvas.renderAll();
-      textCanvas.renderAll();
-      drawCanvas.renderAll();
-      setCanvasHeight((prev) => (prev === nextHeight ? prev : nextHeight));
+      const displayHeight = Math.ceil(nextHeight * displayWidth / width);
+      for (const canvas of [imgCanvas, textCanvas, drawCanvas]) {
+        if (canvas.getWidth() !== width || canvas.getHeight() !== nextHeight) {
+          canvas.setDimensions({ width, height: nextHeight }, { backstoreOnly: true });
+        }
+        canvas.setDimensions({ width: `${displayWidth}px`, height: `${displayHeight}px` }, { cssOnly: true });
+        canvas.requestRenderAll();
+      }
+      setCanvasHeight((prev) => (prev === displayHeight ? prev : displayHeight));
     };
 
     const scheduleRecalc = () => {
@@ -1186,6 +1199,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
       redoStackRef.current = [];
+      setCanRedo(false);
       undoStackRef.current.push(JSON.parse(JSON.stringify(snap)) as CanvasSnapshot);
       while (undoStackRef.current.length > 25) {
         undoStackRef.current.shift();
@@ -1210,7 +1224,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
       ensureObjectUuid(event.path);
       markObjectUpdatedAt(event.path);
-      if (activeToolRef.current === "pencil") {
+      if (activeToolRef.current !== "eraser") {
         event.path.set({ stroke: pencilColorRef.current });
         event.path.globalCompositeOperation = "source-over";
       } else {
@@ -1220,6 +1234,27 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       drawCanvas.renderAll();
       scheduleRecalc();
       queueSaveDocument();
+    });
+
+    let shapeStart: { x: number; y: number; tool: ShapeTool } | null = null;
+    drawCanvas.on("mouse:down", (event) => {
+      const tool = activeToolRef.current;
+      if (!isShapeTool(tool) || isImageDeleteModeRef.current || isLoadingDrawingRef.current) return;
+      const pos = drawCanvas.getScenePoint(event.e);
+      shapeStart = { x: pos.x, y: pos.y, tool };
+    });
+    drawCanvas.on("mouse:up", (event) => {
+      const start = shapeStart;
+      shapeStart = null;
+      if (!start || start.tool !== activeToolRef.current || isLoadingDrawingRef.current) return;
+      const pos = drawCanvas.getScenePoint(event.e);
+      const d = shapePath(start.tool, start, pos);
+      if (!d) return;
+      const path = new fabric.Path(d, { stroke: pencilColorRef.current, strokeWidth: pencilWidthRef.current,
+        fill: "transparent", strokeLineCap: "round", strokeLineJoin: "round",
+        selectable: false, evented: false, objectCaching: false });
+      drawCanvas.add(path);
+      drawCanvas.fire("path:created", { path });
     });
 
     const handleTextPointer = (event: fabric.TPointerEventInfo) => {
@@ -1272,7 +1307,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         fill: "#000000",
         editable: true,
         objectCaching: false,
-        splitByGrapheme: true,
+        splitByGrapheme: !textInputLocaleRef.current.rtl,
+        direction: textInputLocaleRef.current.rtl ? "rtl" : "ltr",
+        textAlign: textInputLocaleRef.current.rtl ? "right" : "left",
         backgroundColor: "rgba(255,255,255,0.25)",
         padding: TEXT_HORIZONTAL_PADDING,
         borderColor: "rgba(255, 80, 80, 0.35)",
@@ -1412,6 +1449,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
 
     undoStackRef.current = [snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas)];
     redoStackRef.current = [];
+      setCanRedo(false);
     setCanUndo(false);
     setCanvasesReady(true);
 
@@ -1483,6 +1521,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         if (cancelled) return;
         if (local && (local.pendingSync || !navigator.onLine || !drawingIdToLoad)) {
           await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
+          const info = await db.projects.get(localSnapshotId);
+          if (!cancelled && info?.name) setDefaultWorkName(info.name);
           return;
         }
         if (drawingIdToLoad && navigator.onLine) {
@@ -1575,6 +1615,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   useEffect(() => {
     activeToolRef.current = activeTool;
     pencilColorRef.current = pencilColor;
+    pencilWidthRef.current = pencilWidth;
     const drawCanvas = drawCanvasRef.current;
     const textCanvas = textCanvasRef.current;
     if (!drawCanvas || !textCanvas) {
@@ -1597,6 +1638,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       brush.color = pencilColor;
       drawCanvas.freeDrawingBrush = brush;
     }
+    drawCanvas.skipTargetFind = isShapeTool(activeTool);
+    drawCanvas.defaultCursor = isShapeTool(activeTool) ? "crosshair" : "default";
     drawCanvas.isDrawingMode =
       !isImageDeleteMode && (activeTool === "pencil" || activeTool === "eraser");
     textCanvas.defaultCursor = activeTool === "text" ? "text" : "default";
@@ -1688,7 +1731,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       fill: "#000000",
       editable: true,
       objectCaching: false,
-      splitByGrapheme: true,
+      splitByGrapheme: !textInputLocaleRef.current.rtl,
+        direction: textInputLocaleRef.current.rtl ? "rtl" : "ltr",
+        textAlign: textInputLocaleRef.current.rtl ? "right" : "left",
     });
 
     // Чтобы остальные участники могли открыть редактирование сразу после INSERT.
@@ -1736,7 +1781,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     fileInputRef.current?.click();
   };
 
-  const saveToSupabase = async (name: string) => {
+  const saveToSupabase = async (name: string, copy = false) => {
     const imgCanvas = imgCanvasRef.current;
     const textCanvas = textCanvasRef.current;
     const drawCanvas = drawCanvasRef.current;
@@ -1758,17 +1803,25 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         reader.onerror = () => reject(reader.error);
         reader.readAsDataURL(previewBlob);
       });
-      const roomIdForSave =
+      const roomIdForSave = copy ? crypto.randomUUID() :
         (typeof collabRoomId === "string" && collabRoomId.trim()) ||
         `saved:${crypto.randomUUID()}`;
-      await upsertProjectLocal({
+      if (!copy) await upsertProjectLocal({
         id: drawingIdToLoad ?? localSnapshotId,
         name: trimmed,
         updated_at: content.savedAt,
       });
-      const input = { name: trimmed, content, roomId: roomIdForSave, previewUrl: previewDataUrl };
-      const created = drawingIdToLoad ? await updateDrawing({ id: drawingIdToLoad, ...input }) : await createDrawing(input);
-      await putLocalCanvasSnapshot(created.id, content, false);
+      const copyContent = copy ? freshBoardIdentity(content, () => crypto.randomUUID()) : content;
+      const input = { name: trimmed, content: copyContent, roomId: roomIdForSave, previewUrl: previewDataUrl };
+      const created = drawingIdToLoad && !copy ? await updateDrawing({ id: drawingIdToLoad, ...input }) : await createDrawing(input);
+      await putLocalCanvasSnapshot(created.id, copyContent, false);
+      if (copy) {
+        await upsertProjectLocal({ id: created.id, name: trimmed, updated_at: copyContent.savedAt });
+        publishSavedWorkCreated(created);
+        requestSavedWorksRefresh();
+        setSaveSuccessTick((n) => n + 1);
+        return; // Keep the current work and collaboration room untouched.
+      }
       router.replace(`/?id=${encodeURIComponent(created.id)}&room=${encodeURIComponent(collabRoomId)}`);
       publishSavedWorkCreated(created);
       requestSavedWorksRefresh();
@@ -1815,9 +1868,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
 
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, width, height);
-    context.drawImage(imgCanvas.lowerCanvasEl, 0, 0);
-    context.drawImage(textCanvas.lowerCanvasEl, 0, 0);
-    context.drawImage(drawCanvas.lowerCanvasEl, 0, 0);
+    context.drawImage(imgCanvas.lowerCanvasEl, 0, 0, width, height);
+    context.drawImage(textCanvas.lowerCanvasEl, 0, 0, width, height);
+    context.drawImage(drawCanvas.lowerCanvasEl, 0, 0, width, height);
     return exportCanvas;
   };
 
@@ -1864,6 +1917,26 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
 
+      if (format === "pdf-a4" || format === "pdf-a3") {
+        try {
+          const { jsPDF } = await import("jspdf");
+          const paper = format === "pdf-a4" ? "a4" : "a3";
+          const plan = planPdfPages(exportCanvas.width, exportCanvas.height, paper);
+          const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: paper });
+          const slice = document.createElement("canvas");
+          slice.width = exportCanvas.width;
+          for (const [i, page] of plan.pages.entries()) {
+            if (i) doc.addPage(paper, "portrait");
+            slice.height = page.pixelHeight;
+            const ctx = slice.getContext("2d");
+            if (!ctx) throw new Error("PDF canvas unavailable");
+            ctx.drawImage(exportCanvas, 0, page.top, slice.width, page.pixelHeight, 0, 0, slice.width, page.pixelHeight);
+            doc.addImage(slice.toDataURL("image/png"), "PNG", plan.margin, plan.margin, plan.usableWidth, page.mmHeight);
+          }
+          doc.save(`myboard-${ts}-${paper}.pdf`);
+        } catch (e) { console.warn("Paginated PDF export failed", e); bumpNetworkError(); }
+        return;
+      }
       if (format === "pdf") {
         try {
           const { jsPDF } = await import("jspdf");
@@ -1881,6 +1954,82 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     },
     [bumpNetworkError],
   );
+
+  const exportPortableProject = async () => {
+    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
+    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
+    try {
+      clearTextEditingVisuals();
+      const snapshot = snapshotFromCanvases(img, text, draw);
+      const objects = projectObjects(snapshot.imgLayer);
+      const images = img.getObjects();
+      for (const [i, obj] of objects.entries()) {
+        const image = images[i];
+        if (!(image instanceof fabric.FabricImage)) throw new Error("Unsupported image");
+        // Use original loaded pixels, rather than a remote link or the composited board.
+        const element = image.getElement();
+        const w = element instanceof HTMLImageElement ? element.naturalWidth : element.width;
+        const h = element instanceof HTMLImageElement ? element.naturalHeight : element.height;
+        if (!w || !h || w * h > 16000000) throw new Error("Image too large for portable backup");
+        const tmp = document.createElement("canvas");
+        tmp.width = w; tmp.height = h;
+        const ctx = tmp.getContext("2d");
+        if (!ctx) throw new Error("Image export not available");
+        ctx.drawImage(element as CanvasImageSource, 0, 0);
+        obj.src = tmp.toDataURL("image/png");
+        delete obj.mbStoragePath; delete obj.crossOrigin;
+        tmp.width = 1; tmp.height = 1;
+      }
+      const data = makePortableBoard(defaultWorkName, snapshot);
+      const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
+      const a = document.createElement("a");
+      a.href = url; a.download = `myboard-${Date.now()}.myboard`; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (e) {
+      console.warn("Portable export failed", e);
+      window.alert(t("project.exportError"));
+    }
+  };
+
+  const openImportedDraft = async (name: string, snapshot: CanvasSnapshot) => {
+    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
+    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
+    if (!window.confirm(t("project.importConfirm"))) return;
+    clearTextEditingVisuals();
+    await persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true });
+    const room = crypto.randomUUID(), id = `draft:${room}`;
+    const fresh = freshBoardIdentity(snapshot, () => crypto.randomUUID());
+    await putLocalCanvasSnapshot(id, fresh, true);
+    await upsertProjectLocal({ id, name, updated_at: fresh.savedAt });
+    window.location.assign(`/?room=${room}`);
+  };
+
+  const importPortableProject = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || isLoadingDrawingRef.current) return;
+    try {
+      if (file.size > MAX_PROJECT_BYTES) throw new Error("Project exceeds 30 MB");
+      const { name, snapshot } = validatePortableBoard(JSON.parse(await file.text()));
+      await openImportedDraft(name, snapshot);
+    } catch (e) {
+      console.warn("Portable import failed", e);
+      window.alert(t("project.importError"));
+    }
+  };
+
+  const onPdfSelected = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || isLoadingDrawingRef.current) return;
+    beginNetworkOp();
+    try {
+      await openImportedDraft(file.name.replace(/\.pdf$/i, ""), await importPdfSnapshot(file));
+    } catch (e) {
+      console.warn("PDF import failed", e);
+      window.alert(t("project.pdfError"));
+    } finally { endNetworkOp(); }
+  };
 
   const shareBoardNative = async (): Promise<boolean> => {
     if (typeof navigator === "undefined") {
@@ -1988,6 +2137,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         boardContentWidthClass={BOARD_CONTENT_WIDTH_CLASS}
         boardToolbarMaxClass="w-fit max-w-full shrink-0"
         canUndo={canUndo}
+        canRedo={canRedo}
+        onRedo={() => void performRedo()}
         onUndo={() => {
           void performUndo();
         }}
@@ -2011,6 +2162,13 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         }}
         onPencilWidthChange={(nextWidth) => {
           setPencilWidth(nextWidth);
+        }}
+        onShape={(shape) => {
+          clearTextEditingVisuals();
+          isImageDeleteModeRef.current = false;
+          setIsImageDeleteMode(false);
+          activeToolRef.current = shape;
+          setActiveTool(shape);
         }}
         onEraser={() => {
           clearTextEditingVisuals();
@@ -2036,18 +2194,23 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           });
         }}
         defaultWorkName={defaultWorkName}
-        onSaveToDatabase={(name) => {
+        onSaveToDatabase={(name, copy) => {
           clearTextEditingVisuals();
-          return saveToSupabase(name);
+          return saveToSupabase(name, copy);
         }}
         onExportBoard={async (format) => {
           clearTextEditingVisuals();
           await exportBoardDocument(format);
         }}
         onShareBoard={shareBoardNative}
+        onExportProject={exportPortableProject}
+        onImportProject={() => projectInputRef.current?.click()}
+        onImportPdf={() => pdfInputRef.current?.click()}
         onFileChange={onFileSelected}
       />
 
+      <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" onChange={onPdfSelected} className="hidden" />
+      <input ref={projectInputRef} type="file" accept=".myboard,application/json" onChange={importPortableProject} className="hidden" />
       <div
         className="h-full overflow-y-auto"
         style={{ paddingTop: `${topChromePx}px` }}

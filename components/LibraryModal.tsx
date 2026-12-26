@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useId, useState } from "react";
 import { FolderOpen, Loader2, RefreshCw, Share2, Trash2, X } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { listLocalDrafts, type LocalDraftInfo } from "../utils/localCanvasStore";
+import { db } from "../lib/db";
 import { useLocale } from "../contexts/LocaleContext";
 import { useAppearance } from "../contexts/AppearanceContext";
 import { getBoardTheme } from "../lib/boardTheme";
@@ -17,7 +18,7 @@ export default function LibraryModal() {
   const { dark, ivory, light } = getBoardTheme(appearance);
   const { isOpen, close } = useLibraryModal();
   const { register, registerCreated } = useSavedWorksRefresh();
-  const router = useRouter();
+  const [drafts, setDrafts] = useState<(LocalDraftInfo & { name: string })[]>([]);
   const titleId = useId();
   const [rows, setRows] = useState<DrawingRow[]>([]);
   const [search, setSearch] = useState("");
@@ -29,6 +30,11 @@ export default function LibraryModal() {
   const loadDrawings = useCallback(async () => {
     setLoading(true);
     setError(null);
+    try {
+      const local = await listLocalDrafts();
+      const names = await db.projects.bulkGet(local.map(row => row.id));
+      setDrafts(local.map((row, i) => ({ ...row, name: names[i]?.name || t("library.localDraft") })));
+    } catch (e) { console.warn("Local draft listing failed", e); }
     try {
       const data = await listDrawings();
       setRows(data);
@@ -76,14 +82,14 @@ export default function LibraryModal() {
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, close]);
 
-  const openOnBoard = (id: string) => {
+  const openOnBoard = (row: DrawingRow) => {
     close();
-    router.push(`/?id=${encodeURIComponent(id)}`);
+    window.location.assign(`/?id=${encodeURIComponent(row.id)}&room=${encodeURIComponent(row.room_id || crypto.randomUUID())}`);
   };
 
-  const shareDrawingLink = async (id: string) => {
+  const shareDrawingLink = async (row: DrawingRow) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = `${origin}/?id=${encodeURIComponent(id)}`;
+    const url = row.room_id ? `${origin}/room/${encodeURIComponent(row.room_id)}?id=${encodeURIComponent(row.id)}` : `${origin}/?id=${encodeURIComponent(row.id)}`;
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
         await navigator.share({
@@ -250,9 +256,27 @@ export default function LibraryModal() {
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
-          {rows.length > 0 && <input type="search" value={search} onChange={e => setSearch(e.target.value)}
-            placeholder={t("library.title")} aria-label="Search drawings"
+          {(rows.length > 0 || drafts.length > 0) && <input type="search" value={search} onChange={e => setSearch(e.target.value)}
+            placeholder={t("library.search")} aria-label={t("library.search")}
             className="mb-3 w-full rounded-lg border border-current/20 bg-transparent px-3 py-2 text-sm" />}
+          {drafts.length > 0 && (
+            <div className="mb-4">
+              <h3 className="mb-2 text-sm font-medium">{t("library.localDrafts")}</h3>
+              <ul className="grid gap-2 sm:grid-cols-2">
+                {drafts.filter(d => d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(d => (
+                  <li key={d.id} className={cn(cardClass, "min-h-0")}>
+                    <p className="truncate text-sm font-medium">{d.name}</p>
+                    <p className="text-xs opacity-70">{new Date(d.updatedAt).toLocaleString(localeBcp47)}</p>
+                    <button type="button" className={rowActionBtn + " ms-auto"}
+                      aria-label={t("library.openAria", { name: d.name })}
+                      onClick={() => window.location.assign(`/?room=${encodeURIComponent(d.id.slice(6))}`)}>
+                      <FolderOpen className="h-4 w-4" aria-hidden />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
           {loading ? (
             <div
               className={cn(
@@ -287,7 +311,7 @@ export default function LibraryModal() {
                 light && "text-zinc-500",
               )}
             >
-              {t("library.empty")}
+              {drafts.length === 0 ? t("library.empty") : t("library.noCloudWorks")}
             </p>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -350,7 +374,7 @@ export default function LibraryModal() {
                       <div className="mt-2 flex justify-end gap-0.5">
                         <button
                           type="button"
-                          onClick={() => openOnBoard(row.id)}
+                          onClick={() => openOnBoard(row)}
                           className={rowActionBtn}
                           title={t("library.open")}
                           aria-label={t("library.openAria", {
@@ -362,7 +386,7 @@ export default function LibraryModal() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => void shareDrawingLink(row.id)}
+                          onClick={() => void shareDrawingLink(row)}
                           className={rowActionBtn}
                           title={t("library.share")}
                           aria-label={t("library.shareAria", { name: row.name || t("library.unnamed") })}
