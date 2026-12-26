@@ -40,7 +40,13 @@ class MyBoardDatabase extends Dexie {
           "id, drawing_id, object_id, layer, sync_status, [drawing_id+sync_status], last_updated",
       })
       .upgrade(async (trans) => {
-        await trans.table("canvas_objects").clear();
+        await trans.table("canvas_objects").toCollection().modify((row) => {
+          const prior = row.fabric_json ?? row.payload ?? {};
+          row.fabric_json = prior;
+          const parsed = typeof row.updated_at === "string" ? Date.parse(row.updated_at) : Number(row.updated_at);
+          row.last_updated = Number.isFinite(parsed) ? parsed : Date.now();
+          row.sync_status = row.dirty === false ? "synced" : "pending";
+        });
       });
   }
 }
@@ -61,7 +67,22 @@ export async function upsertCanvasObjectLocal(row: CanvasObject, debugTag?: stri
       from: debugTag,
     });
   }
-  await db.canvas_objects.put(row);
+  await db.transaction("rw", db.canvas_objects, async () => {
+    const current = await db.canvas_objects.get(row.id);
+    if (row.sync_status === "pending" && current) {
+      row = { ...row, last_updated: Math.max(row.last_updated, current.last_updated + 1) };
+    }
+    await db.canvas_objects.put(row);
+  });
+}
+
+export async function mergeRemoteCanvasObject(row: CanvasObject): Promise<boolean> {
+  return db.transaction("rw", db.canvas_objects, async () => {
+    const current = await db.canvas_objects.get(row.id);
+    if (current && (current.sync_status === "pending" || current.last_updated >= row.last_updated)) return false;
+    await db.canvas_objects.put(row);
+    return true;
+  });
 }
 
 export async function markCanvasObjectSynced(id: string): Promise<void> {
@@ -76,12 +97,12 @@ export async function replaceDrawingCanvasObjectsLocal(
   objects: CanvasObject[],
 ): Promise<void> {
   await db.transaction("rw", db.canvas_objects, async () => {
-    const existing = await db.canvas_objects.where("drawing_id").equals(drawingId).toArray();
-    if (existing.length > 0) {
-      await db.canvas_objects.bulkDelete(existing.map((r) => r.id));
-    }
-    if (objects.length > 0) {
-      await db.canvas_objects.bulkPut(objects);
+    for (const row of objects) {
+      if (row.drawing_id !== drawingId) continue;
+      const current = await db.canvas_objects.get(row.id);
+      if (!current || (current.sync_status !== "pending" && current.last_updated < row.last_updated)) {
+        await db.canvas_objects.put(row);
+      }
     }
   });
 }
@@ -96,23 +117,22 @@ export async function getLocalCanvasObjectsByDrawingId(
 export async function fetchCanvasObjectsFromSupabase(
   drawingId: string,
 ): Promise<CanvasObject[]> {
-  const { data, error } = await supabase
-    .from("canvas_objects")
-    .select("id,drawing_id,object_id,layer,payload,updated_at,last_sync_tstamp")
-    .eq("drawing_id", drawingId);
-  if (error) {
-    throw error;
-  }
-  return (data ?? []).map((row) =>
-    supabaseRowToCanvasObject({
-      id: String(row.id),
-      drawing_id: String(row.drawing_id),
-      object_id: String(row.object_id),
-      layer: String(row.layer),
-      payload: row.payload,
+  const rows: CanvasObject[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase
+      .from("canvas_objects")
+      .select("id,drawing_id,object_id,layer,payload,updated_at,last_sync_tstamp")
+      .eq("drawing_id", drawingId).order("id").range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page.map(row => supabaseRowToCanvasObject({
+      id: String(row.id), drawing_id: String(row.drawing_id), object_id: String(row.object_id),
+      layer: String(row.layer), payload: row.payload,
       updated_at: String(row.updated_at ?? new Date().toISOString()),
-    }),
-  );
+    })));
+    if (page.length < pageSize) return rows;
+  }
 }
 
 /** Сопоставить строку Supabase → Local-First для `bulkPut`. */
@@ -212,13 +232,21 @@ export async function reconcileLocalCanvasObjectsFromSnapshot(
   await db.transaction("rw", db.canvas_objects, async () => {
     const existing = await db.canvas_objects.where("drawing_id").equals(drawingId).toArray();
     for (const e of existing) {
-      if (!objectIds.has(e.object_id)) {
-        await db.canvas_objects.delete(e.id);
+      if (!objectIds.has(e.object_id) && e.fabric_json.mbDeleted !== true) {
+        // Keep a durable deletion marker for disconnected clients.
+        await db.canvas_objects.put({
+          ...e, fabric_json: { mbDeleted: true, mbCollabId: e.object_id },
+          last_updated: Math.max(t, e.last_updated + 1), sync_status: "pending",
+        });
         deletedN += 1;
       }
     }
     for (const row of rows) {
-      await db.canvas_objects.put(row);
+      const prior = existing.find(e => e.id === row.id);
+      if (prior && JSON.stringify(prior.fabric_json) === JSON.stringify(row.fabric_json)) continue;
+      await db.canvas_objects.put({
+        ...row, last_updated: Math.max(t, (prior?.last_updated ?? 0) + 1),
+      });
     }
   });
   console.log("[save:canvas] reconcileLocalCanvasObjectsFromSnapshot done", {
@@ -233,50 +261,54 @@ let pushTimer: ReturnType<typeof setTimeout> | null = null;
 /**
  * Все `pending` объекты → `canvas_objects` в Supabase (upsert), при успехе — `synced` в Dexie.
  */
-export async function pushChanges(): Promise<void> {
-  console.log("[save:canvas] pushChanges: entry");
-  if (typeof navigator !== "undefined" && !navigator.onLine) {
-    console.log("[save:canvas] pushChanges: skip (offline)");
-    return;
+let pushInFlight: Promise<void> | null = null;
+let pushRequested = false;
+export function pushChanges(): Promise<void> {
+  if (pushInFlight) { pushRequested = true; return pushInFlight; }
+  pushInFlight = (async () => {
+    do {
+      pushRequested = false;
+      await pushPending();
+    } while (pushRequested);
+  })().finally(() => { pushInFlight = null; });
+  return pushInFlight;
+}
+
+async function pushPending(): Promise<void> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) return;
+  const pending = (await db.canvas_objects.where("sync_status").equals("pending").toArray())
+    .filter(row => row.drawing_id !== "default" && !row.drawing_id.startsWith("draft:") &&
+      !String(row.fabric_json.src ?? "").startsWith("data:") &&
+      !String(row.fabric_json.src ?? "").startsWith("blob:"));
+  const groups = new Map<string, CanvasObject[]>();
+  for (const row of pending) {
+    const group = groups.get(row.drawing_id) ?? [];
+    group.push(row);
+    groups.set(row.drawing_id, group);
   }
-  const pending = await db.canvas_objects.where("sync_status").equals("pending").toArray();
-  if (pending.length === 0) {
-    console.log("[save:canvas] pushChanges: no pending rows");
-    return;
-  }
-  const now = new Date().toISOString();
-  const tstamp = Date.now();
-  const batch = pending.map((row) => ({
-    id: row.id,
-    drawing_id: row.drawing_id,
-    object_id: row.object_id,
-    layer: row.layer,
-    payload: row.fabric_json,
-    updated_at: new Date(row.last_updated).toISOString(),
-    last_updated_at: new Date(row.last_updated).toISOString(),
-    last_sync_tstamp: now,
-  }));
-  const ids = batch.map((b) => b.id);
-  console.log("[save:canvas] pushChanges: supabase upsert", {
-    count: batch.length,
-    onConflict: "id",
-    ids,
-  });
-  const { error } = await supabase.from("canvas_objects").upsert(batch, { onConflict: "id" });
-  if (error) {
-    console.warn("[save:canvas] pushChanges: supabase error", error);
-    return;
-  }
-  console.log("[save:canvas] pushChanges: supabase ok, marking Dexie synced", { count: pending.length });
-  await db.transaction("rw", db.canvas_objects, async () => {
-    for (const row of pending) {
-      await db.canvas_objects.update(row.id, {
-        sync_status: "synced",
-        last_updated: tstamp,
+  for (const group of groups.values()) {
+    for (let i = 0; i < group.length; i += 100) {
+      const chunk = group.slice(i, i + 100);
+      const now = new Date().toISOString();
+      const batch = chunk.map(row => ({
+        id: row.id, drawing_id: row.drawing_id, object_id: row.object_id, layer: row.layer,
+        payload: row.fabric_json,
+        updated_at: new Date(row.last_updated).toISOString(),
+        last_updated_at: new Date(row.last_updated).toISOString(), last_sync_tstamp: now,
+      }));
+      const { error } = await supabase.from("canvas_objects").upsert(batch, { onConflict: "id" });
+      if (error) { console.warn("Canvas sync failed", error.message); continue; }
+      await db.transaction("rw", db.canvas_objects, async () => {
+        for (const row of chunk) {
+          const current = await db.canvas_objects.get(row.id);
+          // An older acknowledgement cannot clear a newer edit.
+          if (current?.sync_status === "pending" && current.last_updated === row.last_updated) {
+            await db.canvas_objects.update(row.id, { sync_status: "synced" });
+          }
+        }
       });
     }
-  });
-  console.log("[save:canvas] pushChanges: done");
+  }
 }
 
 export function pushChangesDebounced(ms = 300): void {
