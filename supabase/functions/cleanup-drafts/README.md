@@ -1,6 +1,6 @@
 ## cleanup-drafts Edge Function
 
-Deletes expired draft rows from `drawings` by calling `public.cleanup_expired_drafts`.
+Deletes draft rows older than 30 days from `drawings` by calling `public.cleanup_expired_drafts`.
 
 ### Required env vars
 

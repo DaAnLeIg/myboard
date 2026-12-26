@@ -24,7 +24,7 @@ Deno.serve(async (req) => {
     auth: { persistSession: false },
   });
 
-  const before = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const before = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase.rpc("cleanup_expired_drafts", {
     p_before: before,
   });
