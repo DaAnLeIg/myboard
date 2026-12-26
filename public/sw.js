@@ -1,77 +1,42 @@
-const STATIC_CACHE = "myboard-static-v4";
-const RUNTIME_CACHE = "myboard-runtime-v4";
-const OFFLINE_URL = "/";
-
-const STATIC_ASSETS = [
-  "/",
-  "/manifest.json",
-  "/icon-192.png",
-  "/icon-512.png",
-  "/privacy",
-  "/library",
-];
+const STATIC_CACHE = "myboard-static-v5";
+const RUNTIME_CACHE = "myboard-runtime-v5";
+const STATIC_ASSETS = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png", "/privacy", "/library"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(STATIC_CACHE).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting()),
-  );
+  event.waitUntil(caches.open(STATIC_CACHE).then(cache => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting()));
 });
-
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys.map((key) => {
-          if (key !== STATIC_CACHE && key !== RUNTIME_CACHE) {
-            return caches.delete(key);
-          }
-          return Promise.resolve();
-        }),
-      ),
-    ).then(() => self.clients.claim()),
-  );
+  event.waitUntil(caches.keys().then(keys => Promise.all(keys
+    .filter(key => key.startsWith("myboard-") && key !== STATIC_CACHE && key !== RUNTIME_CACHE)
+    .map(key => caches.delete(key)))).then(() => self.clients.claim()));
 });
-
 self.addEventListener("fetch", (event) => {
   const request = event.request;
-  if (request.method !== "GET") {
-    return;
-  }
-
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) {
-    return;
-  }
-
-  const staleWhileRevalidate = async () => {
+  if (request.method !== "GET" || url.origin !== self.location.origin ||
+      url.pathname.startsWith("/api/") || request.headers.has("RSC") ||
+      url.searchParams.has("_rsc")) return;
+  const navigation = request.mode === "navigate";
+  const immutable = url.pathname.startsWith("/_next/static/");
+  const publicAsset = STATIC_ASSETS.includes(url.pathname) || request.destination === "image";
+  if (!navigation && !immutable && !publicAsset) return;
+  const cacheRequest = async () => {
     const cache = await caches.open(RUNTIME_CACHE);
-    const cached = await cache.match(request);
-
-    const networkPromise = fetch(request)
-      .then((response) => {
-        if (response.ok) {
-          cache.put(request, response.clone());
-        }
-        return response;
-      })
-      .catch(() => null);
-
-    // Мгновенный UI из кэша + обновление в фоне.
-    if (cached) {
-      event.waitUntil(networkPromise);
-      return cached;
+    const cached = await caches.match(request);
+    if (immutable && cached) return cached;
+    try {
+      const response = await fetch(request);
+      if (response.ok && response.type === "basic" && !/no-store|private/i.test(response.headers.get("cache-control") ?? "")) {
+        await cache.put(request, response.clone()).catch(() => {});
+      }
+      return response;
+    } catch {
+      if (cached) return cached;
+      // Only the home route may use the home shell. Never return an image
+      // to script/style requests or another room's cached document.
+      if (navigation && url.pathname === "/") return (await caches.match("/")) || Response.error();
+      return Response.error();
     }
-
-    const networkResponse = await networkPromise;
-    if (networkResponse) {
-      return networkResponse;
-    }
-
-    if (request.mode === "navigate") {
-      return (await caches.match(OFFLINE_URL)) || Response.error();
-    }
-    return (await caches.match("/icon-192.png")) || Response.error();
   };
-
-  event.respondWith(staleWhileRevalidate());
+  event.respondWith(cacheRequest());
 });
