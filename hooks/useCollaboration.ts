@@ -12,11 +12,11 @@ import { decode as decodeMsgPack, encode as encodeMsgPack } from "@msgpack/msgpa
 import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
-import { getSmartPosition } from "../utils/textSmartPosition";
 
 const BROADCAST_ADD_OBJECT = "collab-object-add";
 const BROADCAST_REMOVE_OBJECT = "collab-object-remove";
 const BROADCAST_CURSOR = "collab-cursor";
+const SNAPSHOT_REQUEST = "collab-snapshot-request";
 /** Параметр URL комнаты совместной работы (`?room=…`). */
 export const ROOM_PARAM = "room";
 export const MAX_ROOM_PARTICIPANTS = 10;
@@ -99,6 +99,7 @@ type ObjectAddPayload = {
   senderId: string;
   layer: LayerId;
   object: Record<string, unknown>;
+  targetId?: string;
 };
 
 type EncodedPayload = {
@@ -149,7 +150,7 @@ function isFabricImageType(t: string | undefined): boolean {
 }
 
 function isFabricTextType(t: string | undefined): boolean {
-  return t === "IText" || t === "i-text" || t === "textbox" || t === "TextBox";
+  return ["itext", "i-text", "textbox", "text"].includes(String(t ?? "").toLowerCase());
 }
 
 function applyCrossOriginToImageData(obj: Record<string, unknown>) {
@@ -335,7 +336,6 @@ export async function upsertObjectOnCanvas(
   const collabId = data[COLLAB_ID_KEY] as string | undefined;
   const existing =
     collabId && collabId.length > 0 ? findObjectByCollabId(canvas, collabId) : undefined;
-  const incomingForceEdit = data[FORCE_EDIT_KEY] === true;
 
   isApplyingRemoteRef.current = true;
   try {
@@ -439,7 +439,7 @@ export async function upsertObjectOnCanvas(
 
     if (isFabricTextType(data.type as string | undefined)) {
       const text = typeof (data as { text?: unknown }).text === "string" ? (data as { text: string }).text : "";
-      const shouldForceEdit = incomingForceEdit && !existing;
+      const shouldForceEdit = false; // Remote additions must never take keyboard focus.
       const box = new Textbox(text, {
         ...pickTransform(data),
         width: (data as { width?: number }).width ?? 320,
@@ -453,9 +453,6 @@ export async function upsertObjectOnCanvas(
       if (collabId) {
         (box as FabricObject & { set: (k: string, v: string) => void }).set(COLLAB_ID_KEY, collabId);
       }
-
-      const smartPos = getSmartPosition(canvas, box);
-      box.set({ left: smartPos.left, top: smartPos.top });
 
       canvas.add(box);
       canvas.requestRenderAll();
@@ -605,6 +602,9 @@ export function useRoomCollaboration({
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const channel = supabase.channel(`board:${roomId}`) as any;
 
+    let remoteQueue = Promise.resolve();
+    const liveChanges = new Set<string>();
+    let active = true;
     const onObjectAdd = (message: { payload?: ObjectAddPayload }) => {
       const p = unpackPayload<ObjectAddPayload>(message.payload);
       if (!p || p.type !== "collab-object-add" || p.roomId !== roomId) {
@@ -613,15 +613,17 @@ export function useRoomCollaboration({
       if (p.senderId === clientIdRef.current) {
         return;
       }
-      console.log("Получено:", p);
-      if (p.object) {
-        void upsertObjectOnCanvas(
-          p.layer,
-          p.object,
-          getCanvas,
-          isApplyingRemoteRef,
-        );
-      }
+      if (p.targetId && p.targetId !== clientIdRef.current) return;
+      if (!p.object || !["img", "text", "draw"].includes(p.layer)) return;
+      const id = unwrapDrawEvent(p.object)[COLLAB_ID_KEY];
+      if (typeof id !== "string" || !id) return;
+      if (!p.targetId) liveChanges.add(id);
+      remoteQueue = remoteQueue.then(async () => {
+        if (!active) return;
+        // A catch-up snapshot cannot override a newer live edit or deletion.
+        if (p.targetId && (liveChanges.has(id) || getCanvas(p.layer)?.getObjects().some(o => o.get(COLLAB_ID_KEY as never) === id))) return;
+        await upsertObjectOnCanvas(p.layer, p.object, getCanvas, isApplyingRemoteRef);
+      }).catch(e => console.warn("Collaboration update failed", e));
     };
 
     const onObjectRemove = (message: { payload?: ObjectRemovePayload }) => {
@@ -632,13 +634,11 @@ export function useRoomCollaboration({
       if (p.senderId === clientIdRef.current) {
         return;
       }
-      if (p.collabId) {
-        removeObjectByCollabId(
-          p.layer,
-          p.collabId,
-          getCanvas,
-          isApplyingRemoteRef,
-        );
+      if (p.collabId && ["img", "text", "draw"].includes(p.layer)) {
+        liveChanges.add(p.collabId);
+        remoteQueue = remoteQueue.then(() => {
+          if (active) removeObjectByCollabId(p.layer, p.collabId, getCanvas, isApplyingRemoteRef);
+        }).catch(e => console.warn("Collaboration delete failed", e));
       }
     };
 
@@ -675,13 +675,39 @@ export function useRoomCollaboration({
         const n = Object.keys(st).length;
         setParticipants(n);
         if (n > MAX_ROOM_PARTICIPANTS) {
-          setRoomFull(true);
-          void channel.untrack();
+          const members = Object.values(st).flat() as {clientId?: string; at?: string}[];
+          members.sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
+          if (!members.slice(0, MAX_ROOM_PARTICIPANTS).some(m => m.clientId === clientIdRef.current)) {
+            setRoomFull(true);
+            void channel.untrack();
+          }
         }
       })
       .on("broadcast", { event: BROADCAST_ADD_OBJECT }, onObjectAdd)
       .on("broadcast", { event: BROADCAST_REMOVE_OBJECT }, onObjectRemove)
-      .on("broadcast", { event: BROADCAST_CURSOR }, onCur);
+      .on("broadcast", { event: BROADCAST_CURSOR }, onCur)
+      .on("broadcast", { event: SNAPSHOT_REQUEST }, (message: { payload?: { roomId?: string; requester?: string } }) => {
+        const request = message.payload;
+        if (!request?.requester || request.roomId !== roomId || request.requester === clientIdRef.current || isRestoringRef.current) return;
+        // Only the earliest active peer responds. This is a best-effort live catch-up,
+        // not persistent server-side authorization or a durable collaboration log.
+        const peers = (Object.values(channel.presenceState()) as {clientId?: string; at?: string}[][]).flat()
+          .filter(p => p.clientId && p.clientId !== request.requester)
+          .sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
+        if (peers[0]?.clientId !== clientIdRef.current) return;
+        for (const layer of ["img", "text", "draw"] as const) {
+          for (const object of getCanvas(layer)?.getObjects() ?? []) {
+            if (layer === "img" && !getRemoteImageSrc(object)) continue;
+            const id = ensureCollabId(object);
+            const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY]) as Record<string, unknown>;
+            data[COLLAB_ID_KEY] = id;
+            data[FORCE_EDIT_KEY] = false;
+            void channel.send({ type: "broadcast", event: BROADCAST_ADD_OBJECT, payload: packPayload({
+              type: "collab-object-add", roomId, senderId: clientIdRef.current, targetId: request.requester, layer, object: data,
+            }) }).catch((e: unknown) => console.warn("Snapshot send failed", e));
+          }
+        }
+      });
 
     const sendAdd = (payload: ObjectAddPayload) => {
       if (isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
@@ -692,7 +718,6 @@ export function useRoomCollaboration({
         event: BROADCAST_ADD_OBJECT,
         payload: packPayload(payload),
       };
-      console.log("Отправлено:", data);
       void channel.send(data).catch((e: unknown) => console.warn("collab send", e));
     };
 
@@ -1036,6 +1061,7 @@ export function useRoomCollaboration({
       setCursors((x) => x.filter((c) => Date.now() - c.updatedAt < CURSOR_TTL_MS));
     }, 2000);
 
+    let catchupTimer: ReturnType<typeof setTimeout> | undefined;
     channel.subscribe((status: string) => {
       if (status === "SUBSCRIBED") {
         void (async () => {
@@ -1051,6 +1077,12 @@ export function useRoomCollaboration({
               color: colorRef.current,
               at: new Date().toISOString(),
             });
+            clearTimeout(catchupTimer);
+            catchupTimer = setTimeout(() => {
+              if (!active || roomFullRef.current) return;
+              void channel.send({ type: "broadcast", event: SNAPSHOT_REQUEST,
+                payload: { roomId, requester: clientIdRef.current } }).catch((e: unknown) => console.warn("Snapshot request failed", e));
+            }, 1200);
           } catch {
             setRoomFull(true);
           }
@@ -1059,6 +1091,8 @@ export function useRoomCollaboration({
     });
 
     return () => {
+      active = false;
+      clearTimeout(catchupTimer);
       clearInterval(iv);
       if (textModTimer.current) {
         clearTimeout(textModTimer.current);

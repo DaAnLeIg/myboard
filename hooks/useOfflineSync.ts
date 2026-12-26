@@ -7,7 +7,7 @@ import {
 } from "react";
 import type { Canvas } from "fabric";
 import { supabase } from "../utils/supabaseClient";
-import { db, pushChanges, supabaseRowToCanvasObject, upsertCanvasObjectLocal } from "../lib/db";
+import { db, pushChanges, supabaseRowToCanvasObject, mergeRemoteCanvasObject } from "../lib/db";
 import { removeObjectByCollabId, type LayerId, upsertObjectOnCanvas } from "./useCollaboration";
 
 type ServerRow = {
@@ -141,6 +141,8 @@ export function useOfflineSync({
               return;
             }
             try {
+              const current = await db.canvas_objects.get(oldR.id);
+              if (current?.sync_status === "pending") return;
               await db.canvas_objects.delete(oldR.id);
             } catch {
               /* */
@@ -179,7 +181,7 @@ export function useOfflineSync({
             return;
           }
           try {
-            await upsertCanvasObjectLocal(local);
+            if (!(await mergeRemoteCanvasObject(local))) return;
           } catch (e) {
             console.warn("useOfflineSync: Dexie put failed", e);
             return;
@@ -187,7 +189,11 @@ export function useOfflineSync({
           if (isRestoringRef.current) {
             return;
           }
-          await upsertObjectOnCanvas(layer, pl, getCanvas, isApplyingRemoteRef);
+          if (pl.mbDeleted === true) {
+            removeObjectByCollabId(layer, row.object_id, getCanvas, isApplyingRemoteRef);
+          } else {
+            await upsertObjectOnCanvas(layer, pl, getCanvas, isApplyingRemoteRef);
+          }
         })();
       },
     );
