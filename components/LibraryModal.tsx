@@ -20,6 +20,8 @@ export default function LibraryModal() {
   const router = useRouter();
   const titleId = useId();
   const [rows, setRows] = useState<DrawingRow[]>([]);
+  const [search, setSearch] = useState("");
+  const filteredRows = rows.filter(row => row.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -28,7 +30,7 @@ export default function LibraryModal() {
     setLoading(true);
     setError(null);
     try {
-      const data = await listDrawings(100);
+      const data = await listDrawings();
       setRows(data);
     } catch (e) {
       setError(e instanceof Error ? e.message : t("library.loadErrDef"));
@@ -248,6 +250,9 @@ export default function LibraryModal() {
           </button>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+          {rows.length > 0 && <input type="search" value={search} onChange={e => setSearch(e.target.value)}
+            placeholder={t("library.title")} aria-label="Search drawings"
+            className="mb-3 w-full rounded-lg border border-current/20 bg-transparent px-3 py-2 text-sm" />}
           {loading ? (
             <div
               className={cn(
@@ -273,7 +278,7 @@ export default function LibraryModal() {
             >
               {t("library.loadErr")}: {error}
             </p>
-          ) : rows.length === 0 ? (
+          ) : filteredRows.length === 0 ? (
             <p
               className={cn(
                 "text-sm",
@@ -286,7 +291,7 @@ export default function LibraryModal() {
             </p>
           ) : (
             <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {rows.map((row) => {
+              {filteredRows.map((row) => {
                 const busy = deletingId === row.id;
                 return (
                   <li

@@ -24,17 +24,11 @@ import {
   buildSnapshotFromObjectRows,
   normalizeSnapshotByFabricType,
 } from "../utils/snapshotLayerRouting";
-import { resolveCanvasObjectDrawingId } from "../utils/resolveCanvasObjectDrawingId";
-import { removeStorageObjects, STORAGE_PATH_KEY } from "../utils/imageStorage";
+import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {
   getLocalCanvasSnapshot,
   putLocalCanvasSnapshot,
 } from "../utils/localCanvasStore";
-import {
-  loadSnapshotFromDexie,
-  saveCanvasObjectsFromSnapshot,
-  syncDexieCanvasObjectsWithSupabase,
-} from "../utils/db";
 import { v4 as uuidv4 } from "uuid";
 import {
   pushChanges,
@@ -43,7 +37,6 @@ import {
   getLocalCanvasObjectsByDrawingId,
   reconcileLocalCanvasObjectsFromSnapshot,
   replaceDrawingCanvasObjectsLocal,
-  supabaseRowToCanvasObject,
   upsertCanvasObjectLocal,
   upsertProjectLocal,
 } from "../lib/db";
@@ -87,15 +80,12 @@ const DEFAULT_PENCIL_WIDTH = 3 as const;
 const DEFAULT_TEXT_SIZE: TextSizeOption = 14;
 const FORCE_EDIT_KEY = "mbForceEdit";
 const DOCUMENT_BOTTOM_PADDING = 24;
-const SUPABASE_CANVAS_TABLE = "canvas_documents";
-const SUPABASE_DOCUMENT_ID = "default";
 const SAVE_DEBOUNCE_MS = 800;
 const OFFLINE_AUTOSAVE_MS = 30_000;
 const OBJECT_UPDATED_AT_KEY = "mbUpdatedAt";
 const AUTOSAVE_DRAFT_MS = 30_000;
 const PREVIEW_SNAPSHOT_MS = 5 * 60_000;
-const DRAFT_GRACE_MS = 5 * 60_000;
-const DRAFT_ROOM_STORAGE_KEY = "myboard_draft_room";
+const DRAFT_GRACE_MS = 30 * 24 * 60 * 60_000;
 const DRAFT_EXPIRES_AT_KEY = "myboard_draft_expires_at";
 const DRAFT_ROW_ID_KEY = "myboard_draft_row_id";
 const TEXT_KEYBOARD_BOUND_ATTR = "data-myboard-text-keys";
@@ -200,6 +190,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const { request: requestSavedWorksRefresh, publishCreated: publishSavedWorkCreated } =
     useSavedWorksRefresh();
   const undoStackRef = useRef<CanvasSnapshot[]>([]);
+  const redoStackRef = useRef<CanvasSnapshot[]>([]);
   const suppressHistoryUntilRef = useRef(0);
 
   const { roomId: collabRoomId, roomFull, cursors, participants: collabParticipants } =
@@ -217,7 +208,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const searchParams = useSearchParams();
   const idFromUrl = searchParams.get("id") ?? searchParams.get("drawing");
   const drawingIdToLoad = selectedDrawingId ?? idFromUrl ?? null;
-  const canvasObjectsDrawingId = resolveCanvasObjectDrawingId(selectedDrawingId, idFromUrl);
+  // The URL's room and saved drawing have separate identities; no global "default".
+  const canvasObjectsDrawingId = drawingIdToLoad ?? `draft:${collabRoomId}`;
+  const localSnapshotId = canvasObjectsDrawingId;
 
   useEffect(() => {
     const check = () => setIsMobileViewport(window.matchMedia("(max-width: 639px)").matches);
@@ -282,18 +275,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   }, [inputBcp47, isTextRtl, canvasesReady]);
 
   useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    const existing = localStorage.getItem(DRAFT_ROOM_STORAGE_KEY);
-    if (existing && existing.trim()) {
-      draftRoomIdRef.current = existing;
-      return;
-    }
-    const created = `draft:${crypto.randomUUID()}`;
-    draftRoomIdRef.current = created;
-    localStorage.setItem(DRAFT_ROOM_STORAGE_KEY, created);
-  }, []);
+    draftRoomIdRef.current = `draft:${collabRoomId}`;
+    draftRowIdRef.current = null;
+  }, [collabRoomId]);
 
   const bumpNetworkError = useCallback(() => {
     setNetworkErrorTick((n) => n + 1);
@@ -313,32 +297,29 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     }
   }, []);
 
+  const snapshotFromCanvases = useCallback((
+    imgCanvas: fabric.Canvas, textCanvas: fabric.Canvas, drawCanvas: fabric.Canvas,
+  ): CanvasSnapshot => ({
+    imgLayer: imgCanvas.toObject([...SNAPSHOT_IMAGE_PROPS, OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    textLayer: textCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    drawLayer: drawCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    canvasWidth: drawCanvas.getWidth(),
+    canvasHeight: drawCanvas.getHeight(),
+    savedAt: new Date().toISOString(),
+  }), []);
+
   const buildDocumentSnapshot = useCallback(async (
-    imgCanvas: fabric.Canvas,
-    textCanvas: fabric.Canvas,
-    drawCanvas: fabric.Canvas,
+    imgCanvas: fabric.Canvas, textCanvas: fabric.Canvas, drawCanvas: fabric.Canvas,
   ) => {
-    beginNetworkOp();
-    try {
-      await prepareImageLayerForSnapshot(imgCanvas);
-      const width = drawCanvas.getWidth();
-      const height = drawCanvas.getHeight();
-      const imgLayer = imgCanvas.toObject(SNAPSHOT_IMAGE_PROPS) as {
-        objects?: unknown[];
-      };
-      assertImageJsonUsesRemoteSrcOnly(imgLayer);
-      return {
-        imgLayer,
-        textLayer: textCanvas.toObject([OBJECT_UPDATED_AT_KEY]),
-        drawLayer: drawCanvas.toObject([OBJECT_UPDATED_AT_KEY]),
-        canvasWidth: width,
-        canvasHeight: height,
-        savedAt: new Date().toISOString(),
-      };
-    } finally {
-      endNetworkOp();
-    }
-  }, [beginNetworkOp, endNetworkOp]);
+    // A local copy may contain embedded images. Cloud exports need durable URLs.
+    const local = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
+    await putLocalCanvasSnapshot(localSnapshotId, local, true);
+    if (typeof navigator !== "undefined" && !navigator.onLine) return local;
+    await prepareImageLayerForSnapshot(imgCanvas);
+    const cloud = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
+    assertImageJsonUsesRemoteSrcOnly(cloud.imgLayer as { objects?: unknown[] });
+    return cloud;
+  }, [localSnapshotId, snapshotFromCanvases]);
 
   const markObjectUpdatedAt = (obj: fabric.Object | null | undefined) => {
     if (!obj) {
@@ -347,93 +328,39 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     obj.set(OBJECT_UPDATED_AT_KEY as keyof fabric.Object, Date.now() as never);
   };
 
-  const persistSnapshotLocally = useCallback(
-    async (
-      snapshot: CanvasSnapshot,
-      opts?: {
-        pendingSync: boolean;
-      },
-    ) => {
-      try {
-        await putLocalCanvasSnapshot(SUPABASE_DOCUMENT_ID, snapshot, opts?.pendingSync ?? false);
-      } catch (e) {
-        console.warn("IndexedDB persist failed:", e);
-      }
-    },
-    [],
-  );
+  const persistSnapshotLocally = useCallback(async (
+    snapshot: CanvasSnapshot, opts?: { pendingSync: boolean },
+  ) => {
+    await putLocalCanvasSnapshot(localSnapshotId, snapshot, opts?.pendingSync ?? false);
+  }, [localSnapshotId]);
+
+  const persistToDexie = useCallback(async (snapshot: CanvasSnapshot, opts?: { myBoardReconcile?: boolean }) => {
+    if (!drawingIdToLoad || opts?.myBoardReconcile === false) return;
+    await reconcileLocalCanvasObjectsFromSnapshot(canvasObjectsDrawingId, snapshot);
+    pushChangesDebounced();
+  }, [canvasObjectsDrawingId, drawingIdToLoad]);
 
   const syncPendingLocalSnapshot = useCallback(async () => {
+    // Keep offline data until the current board can upload any local images.
+    if (!drawingIdToLoad) return;
+    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
+    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
     try {
-      const local = await getLocalCanvasSnapshot(SUPABASE_DOCUMENT_ID);
-      if (!local || !local.pendingSync) {
-        return;
-      }
-      const { data: remote, error: remoteError } = await supabase
-        .from(SUPABASE_CANVAS_TABLE)
-        .select("updated_at")
-        .eq("id", SUPABASE_DOCUMENT_ID)
-        .maybeSingle();
-      if (remoteError) {
-        throw remoteError;
-      }
-      const remoteUpdatedAt = remote?.updated_at
-        ? new Date(remote.updated_at as string).getTime()
-        : 0;
-      if (remoteUpdatedAt >= local.updatedAt) {
-        await putLocalCanvasSnapshot(SUPABASE_DOCUMENT_ID, local.snapshot, false);
-        return;
-      }
-      const { error } = await supabase.from(SUPABASE_CANVAS_TABLE).upsert(
-        {
-          id: SUPABASE_DOCUMENT_ID,
-          img_layer: local.snapshot.imgLayer,
-          text_layer: local.snapshot.textLayer,
-          draw_layer: local.snapshot.drawLayer,
-          canvas_height: local.snapshot.canvasHeight,
-          updated_at: new Date(local.snapshot.savedAt).toISOString(),
-        },
-        { onConflict: "id" },
-      );
-      if (error) {
-        throw error;
-      }
-      await putLocalCanvasSnapshot(SUPABASE_DOCUMENT_ID, local.snapshot, false);
+      const local = await getLocalCanvasSnapshot(localSnapshotId);
+      if (!local?.pendingSync || !navigator.onLine) return;
+      const content = await buildDocumentSnapshot(img, text, draw);
+      await updateDrawing({ id: drawingIdToLoad, content });
+      await persistToDexie(content);
+      await persistSnapshotLocally(content, { pendingSync: false });
     } catch (e) {
-      console.warn("Local sync failed:", e);
+      console.warn("Snapshot sync failed; local copy retained", e);
+      bumpNetworkError();
     }
-  }, []);
-
-  const persistToDexie = useCallback(
-    async (snapshot: CanvasSnapshot, opts?: { myBoardReconcile?: boolean }) => {
-      const myBoard = opts?.myBoardReconcile !== false;
-      try {
-        console.log("[save:canvas] persistToDexie: legacy myboard_dexie snapshot");
-        await saveCanvasObjectsFromSnapshot(snapshot);
-      } catch (e) {
-        console.warn("Dexie persist failed:", e);
-      }
-      if (!myBoard) {
-        console.log(
-          "[save:canvas] persistToDexie: MyBoardDB reconcile skipped (e.g. post-load from server)",
-        );
-        return;
-      }
-      const drawingId = canvasObjectsDrawingId;
-      try {
-        console.log("[save:canvas] persistToDexie: MyBoardDB + pending from snapshot", { drawingId });
-        await reconcileLocalCanvasObjectsFromSnapshot(drawingId, snapshot);
-        pushChangesDebounced();
-      } catch (e) {
-        console.warn("MyBoardDB reconcile failed:", e);
-      }
-    },
-    [canvasObjectsDrawingId],
-  );
+  }, [drawingIdToLoad, localSnapshotId, buildDocumentSnapshot, persistSnapshotLocally, persistToDexie, bumpNetworkError]);
 
   const persistFabricObject = useCallback(
     async (layer: "img" | "text" | "draw", obj: fabric.Object | null | undefined) => {
-      if (!obj || isLoadingDrawingRef.current) {
+      if (!drawingIdToLoad || !obj || isLoadingDrawingRef.current) {
         return;
       }
       const getFn = (obj as fabric.Object & { get?: (k: string) => unknown }).get;
@@ -483,7 +410,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       console.log("[save:canvas] persistFabricObject: Dexie put done, scheduling push");
       pushChangesDebounced();
     },
-    [canvasObjectsDrawingId],
+    [canvasObjectsDrawingId, drawingIdToLoad],
   );
 
   const syncOfflineChanges = useCallback(async () => {
@@ -545,9 +472,10 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       const textCanvas = textCanvasRef.current;
       const drawCanvas = drawCanvasRef.current;
       const draftRoom = draftRoomIdRef.current;
-      if (!imgCanvas || !textCanvas || !drawCanvas || !draftRoom) {
+      if (drawingIdToLoad || !imgCanvas || !textCanvas || !drawCanvas || !draftRoom) {
         return;
       }
+      if (!navigator.onLine || ![imgCanvas, textCanvas, drawCanvas].some(c => c.getObjects().length)) return;
       if (draftSaveInFlightRef.current) {
         return;
       }
@@ -630,7 +558,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         draftSaveInFlightRef.current = false;
       }
     },
-    [buildDocumentSnapshot, bumpNetworkError, defaultWorkName],
+    [buildDocumentSnapshot, bumpNetworkError, defaultWorkName, drawingIdToLoad],
   );
 
   const setTextEditingVisuals = (text: EditableTextObject) => {
@@ -856,7 +784,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   };
 
   useOfflineSync({
-    enabled: true,
+    enabled: Boolean(drawingIdToLoad),
     syncDrawingId: canvasObjectsDrawingId,
     canvasesReady,
     isRestoringRef: isLoadingDrawingRef,
@@ -870,7 +798,6 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       data: CanvasSnapshot,
       opts?: { isCancelled?: () => boolean; skipHistorySeed?: boolean },
     ) => {
-      console.log("Загруженные данные:", data);
       const isCancelled = opts?.isCancelled ?? (() => false);
       const imgCanvas = imgCanvasRef.current;
       const textCanvas = textCanvasRef.current;
@@ -972,6 +899,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         } catch {
           undoStackRef.current = [];
         }
+        redoStackRef.current = [];
         setCanUndo(false);
       }
       suppressHistoryUntilRef.current = Date.now() + 400;
@@ -980,10 +908,11 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   );
 
   const performUndo = useCallback(async () => {
-    if (undoStackRef.current.length <= 1) {
+    if (isLoadingDrawingRef.current || undoStackRef.current.length <= 1) {
       return;
     }
-    undoStackRef.current.pop();
+    const current = undoStackRef.current.pop();
+    if (current) redoStackRef.current.push(current);
     const prev = undoStackRef.current[undoStackRef.current.length - 1];
     if (!prev) {
       return;
@@ -1001,56 +930,55 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     requestSaveRef.current?.();
   }, [loadDrawing]);
 
-  const handleNewDocument = useCallback(async () => {
-    if (
-      !window.confirm(
-        "Создать новый документ? Несохранённые изменения будут потеряны.",
-      )
-    ) {
-      return;
-    }
-    const imgCanvas = imgCanvasRef.current;
-    const textCanvas = textCanvasRef.current;
-    const drawCanvas = drawCanvasRef.current;
-    if (!imgCanvas || !textCanvas || !drawCanvas) {
-      return;
-    }
-    clearTextEditingVisuals();
+  const performRedo = useCallback(async () => {
+    if (isLoadingDrawingRef.current) return;
+    const next = redoStackRef.current.pop();
+    if (!next) return;
     isLoadingDrawingRef.current = true;
     try {
-      const w = drawCanvas.getWidth();
-      const minH = getMinDocumentHeightForWidth(w);
-      const snapshot: CanvasSnapshot = {
-        imgLayer: { objects: [] },
-        textLayer: { objects: [] },
-        drawLayer: { objects: [] },
-        canvasWidth: w,
-        canvasHeight: minH,
-        savedAt: new Date().toISOString(),
-      };
-      await loadDrawing(snapshot);
-      await persistSnapshotLocally(snapshot, { pendingSync: false });
-      await persistToDexie(snapshot);
-      pendingImageStorageDeletesRef.current.clear();
-      lastInsertedImageRef.current = null;
-      lastTextObjectRef.current = null;
-      setPencilColor(DEFAULT_PENCIL_COLOR);
-      pencilColorRef.current = DEFAULT_PENCIL_COLOR;
-      setPencilWidth(DEFAULT_PENCIL_WIDTH);
-      setTextFontSize(DEFAULT_TEXT_SIZE);
-      textFontSizeRef.current = DEFAULT_TEXT_SIZE;
-      setActiveTool("pencil");
-      activeToolRef.current = "pencil";
-      setIsImageDeleteMode(false);
-      isImageDeleteModeRef.current = false;
-      setDefaultWorkName("MyBoard");
-      router.replace("/");
-      recalcDocumentHeightRef.current?.();
-      requestSaveRef.current?.();
+      await loadDrawing(next, { skipHistorySeed: true });
+      undoStackRef.current.push(next);
+      setCanUndo(undoStackRef.current.length > 1);
     } finally {
       isLoadingDrawingRef.current = false;
     }
-  }, [loadDrawing, persistSnapshotLocally, persistToDexie, router]);
+    requestSaveRef.current?.();
+  }, [loadDrawing]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || isLoadingDrawingRef.current) return;
+      if (event.target instanceof HTMLElement && (event.target.isContentEditable ||
+          ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))) return;
+      const key = event.key.toLowerCase();
+      if (key === "y" || (key === "z" && event.shiftKey)) {
+        event.preventDefault(); void performRedo();
+      } else if (key === "z") {
+        event.preventDefault(); void performUndo();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [performRedo, performUndo]);
+
+  const handleNewDocument = useCallback(async () => {
+    if (!window.confirm("Создать новый документ? Текущая доска останется в локальном хранилище.")) return;
+    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
+    if (!img || !text || !draw) return;
+    try {
+      clearTextEditingVisuals();
+      const snapshot = snapshotFromCanvases(img, text, draw);
+      await persistSnapshotLocally(snapshot, { pendingSync: true });
+      if (navigator.onLine) {
+        if (drawingIdToLoad) await syncPendingLocalSnapshot();
+        else await saveDraftSnapshot();
+      }
+      window.location.assign(`/?room=${crypto.randomUUID()}`);
+    } catch (e) {
+      console.warn("Could not preserve current document", e);
+      bumpNetworkError();
+    }
+  }, [snapshotFromCanvases, persistSnapshotLocally, drawingIdToLoad, syncPendingLocalSnapshot, saveDraftSnapshot, bumpNetworkError]);
 
   useEffect(() => {
     if (
@@ -1082,87 +1010,33 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     drawCanvasRef.current = drawCanvas;
 
     const queueSaveDocument = () => {
-      if (isLoadingDrawingRef.current) {
-        return;
-      }
-      if (saveTimeoutRef.current) {
-        clearTimeout(saveTimeoutRef.current);
-      }
-
+      if (isLoadingDrawingRef.current) return;
+      if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
       saveTimeoutRef.current = setTimeout(async () => {
-        if (isSavingRef.current) {
-          return;
-        }
-
-        isSavingRef.current = true;
-        let netStarted = false;
+        // Always retain a local snapshot, even if a cloud request is in flight.
+        const local = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
         try {
-          beginNetworkOp();
-          netStarted = true;
-          await prepareImageLayerForSnapshot(imgCanvas);
-          const imgLayer = imgCanvas.toObject([
-            ...SNAPSHOT_IMAGE_PROPS,
-            OBJECT_UPDATED_AT_KEY,
-          ]) as {
-            objects?: unknown[];
-          };
-          assertImageJsonUsesRemoteSrcOnly(imgLayer);
-          const textLayer = textCanvas.toObject([OBJECT_UPDATED_AT_KEY]);
-          const drawLayer = drawCanvas.toObject([OBJECT_UPDATED_AT_KEY]);
-          const snapshot: CanvasSnapshot = {
-            imgLayer,
-            textLayer,
-            drawLayer,
-            canvasWidth: drawCanvas.getWidth(),
-            canvasHeight: drawCanvas.getHeight(),
-            savedAt: new Date().toISOString(),
-          };
-          await persistSnapshotLocally(snapshot, {
-            pendingSync: typeof navigator !== "undefined" && !navigator.onLine,
-          });
-          await persistToDexie(snapshot);
-          if (typeof navigator !== "undefined" && !navigator.onLine) {
+          await persistSnapshotLocally(local, { pendingSync: true });
+          if (isSavingRef.current) {
+            queueSaveDocument();
             return;
           }
-          const { error } = await supabase
-            .from(SUPABASE_CANVAS_TABLE)
-            .upsert(
-              {
-                id: SUPABASE_DOCUMENT_ID,
-                img_layer: snapshot.imgLayer,
-                text_layer: snapshot.textLayer,
-                draw_layer: snapshot.drawLayer,
-                canvas_height: snapshot.canvasHeight,
-                updated_at: snapshot.savedAt,
-              },
-              { onConflict: "id" },
-            );
-
-          if (error) {
-            console.warn("Supabase save failed:", error.message);
-            bumpNetworkError();
-            await persistSnapshotLocally(snapshot, { pendingSync: true });
-          } else {
-            await persistSnapshotLocally(snapshot, { pendingSync: false });
-            const toRemove = [...pendingImageStorageDeletesRef.current];
+          if (!navigator.onLine || !drawingIdToLoad) return;
+          isSavingRef.current = true;
+          beginNetworkOp();
+          try {
+            const content = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
+            await updateDrawing({ id: drawingIdToLoad, content });
+            await persistToDexie(content);
+            await persistSnapshotLocally(content, { pendingSync: false });
             pendingImageStorageDeletesRef.current.clear();
-            if (toRemove.length > 0) {
-              try {
-                await removeStorageObjects(toRemove);
-              } catch (e) {
-                console.warn("Storage remove failed:", e);
-                bumpNetworkError();
-              }
-            }
-          }
-        } catch (e) {
-          console.warn("Autosave failed:", e);
-          bumpNetworkError();
-        } finally {
-          if (netStarted) {
+          } finally {
+            isSavingRef.current = false;
             endNetworkOp();
           }
-          isSavingRef.current = false;
+        } catch (e) {
+          console.warn("Autosave failed; local copy retained if available", e);
+          bumpNetworkError();
         }
       }, SAVE_DEBOUNCE_MS);
     };
@@ -1305,20 +1179,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       if (!ic || !tc || !dc) {
         return;
       }
-      beginNetworkOp();
-      let snap: CanvasSnapshot;
-      try {
-        snap = await buildDocumentSnapshot(ic, tc, dc);
-      } finally {
-        endNetworkOp();
-      }
+      const snap = snapshotFromCanvases(ic, tc, dc);
       const fp = undoSnapshotFingerprint(snap);
       const top = undoStackRef.current[undoStackRef.current.length - 1];
       if (top && undoSnapshotFingerprint(top) === fp) {
         return;
       }
+      redoStackRef.current = [];
       undoStackRef.current.push(JSON.parse(JSON.stringify(snap)) as CanvasSnapshot);
-      while (undoStackRef.current.length > 6) {
+      while (undoStackRef.current.length > 25) {
         undoStackRef.current.shift();
       }
       setCanUndo(undoStackRef.current.length > 1);
@@ -1341,13 +1210,13 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
       ensureObjectUuid(event.path);
       markObjectUpdatedAt(event.path);
-      void persistFabricObject("draw", event.path);
       if (activeToolRef.current === "pencil") {
         event.path.set({ stroke: pencilColorRef.current });
         event.path.globalCompositeOperation = "source-over";
       } else {
         event.path.globalCompositeOperation = "destination-out";
       }
+      void persistFabricObject("draw", event.path);
       drawCanvas.renderAll();
       scheduleRecalc();
       queueSaveDocument();
@@ -1358,7 +1227,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
       if (activeToolRef.current === "text") {
-        const p = textCanvas.getPointer(event.e);
+        const p = textCanvas.getScenePoint(event.e);
         lastTextClickPointRef.current = { x: p.x, y: p.y };
         const hit = textCanvas.findTarget(event.e);
         if (hit instanceof fabric.IText || hit instanceof fabric.Textbox) {
@@ -1387,7 +1256,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
       clearTextEditingVisuals();
-      const p = textCanvas.getPointer(event.e);
+      const p = textCanvas.getScenePoint(event.e);
       const leftCandidate = Math.max(TEXT_MIN_LEFT, p.x);
       const maxWidth = Math.max(
         120,
@@ -1505,7 +1374,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       canvas.on("object:added", (evt) => {
         const target = evt.target as fabric.Object | null;
         ensureObjectUuid(target);
-        markObjectUpdatedAt(target);
+        if (!isLoadingDrawingRef.current) markObjectUpdatedAt(target);
         if (
           canvas === textCanvas &&
           (target instanceof fabric.IText || target instanceof fabric.Textbox)
@@ -1541,6 +1410,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       });
     });
 
+    undoStackRef.current = [snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas)];
+    redoStackRef.current = [];
+    setCanUndo(false);
     setCanvasesReady(true);
 
     return () => {
@@ -1565,14 +1437,11 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       textCanvasRef.current = null;
       drawCanvasRef.current = null;
     };
-  }, [beginNetworkOp, buildDocumentSnapshot, drawingIdToLoad, endNetworkOp, persistFabricObject]);
+  }, [beginNetworkOp, buildDocumentSnapshot, drawingIdToLoad, endNetworkOp, persistFabricObject, snapshotFromCanvases, persistSnapshotLocally, persistToDexie, bumpNetworkError]);
 
   useEffect(() => {
     const onOnline = () => {
       void syncPendingLocalSnapshot();
-      void syncDexieCanvasObjectsWithSupabase().catch((e) =>
-        console.warn("Dexie sync on online failed:", e),
-      );
       void syncOfflineChanges();
     };
     window.addEventListener("online", onOnline);
@@ -1594,7 +1463,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
       try {
-        const snapshot = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
+        const snapshot = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
         await persistSnapshotLocally(snapshot, { pendingSync: true });
         await persistToDexie(snapshot);
       } catch (e) {
@@ -1602,199 +1471,60 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
     }, OFFLINE_AUTOSAVE_MS);
     return () => window.clearInterval(timer);
-  }, [buildDocumentSnapshot, canvasesReady, persistSnapshotLocally, persistToDexie]);
+  }, [snapshotFromCanvases, canvasesReady, persistSnapshotLocally, persistToDexie]);
 
   useEffect(() => {
-    if (!drawingIdToLoad) {
-      return;
-    }
-
-    const imgCanvas = imgCanvasRef.current;
-    const textCanvas = textCanvasRef.current;
-    const drawCanvas = drawCanvasRef.current;
-    if (!imgCanvas || !textCanvas || !drawCanvas) {
-      return;
-    }
-
-    let isCancelled = false;
+    if (!canvasesReady) return;
+    let cancelled = false;
     const run = async () => {
-      beginNetworkOp();
+      isLoadingDrawingRef.current = true;
       try {
-        isLoadingDrawingRef.current = true;
-        const drawing = await getDrawingById(drawingIdToLoad);
-        if (isCancelled) {
+        const local = await getLocalCanvasSnapshot(localSnapshotId);
+        if (cancelled) return;
+        if (local && (local.pendingSync || !navigator.onLine || !drawingIdToLoad)) {
+          await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           return;
         }
-        const base = drawing.content;
-        if (!base) {
-          return;
-        }
-        let objectRows = await getLocalCanvasObjectsByDrawingId(drawingIdToLoad);
-        if (objectRows.length === 0 && typeof navigator !== "undefined" && navigator.onLine) {
+        if (drawingIdToLoad && navigator.onLine) {
+          const drawing = await getDrawingById(drawingIdToLoad);
+          if (cancelled) return;
+          const base = drawing.content;
+          if (!base) return;
+          let rows = await getLocalCanvasObjectsByDrawingId(drawingIdToLoad);
           try {
-            objectRows = await fetchCanvasObjectsFromSupabase(drawingIdToLoad);
-          } catch (e) {
-            console.warn("canvas_objects: fetch for load failed, using drawings.content", e);
+            await replaceDrawingCanvasObjectsLocal(drawingIdToLoad, await fetchCanvasObjectsFromSupabase(drawingIdToLoad));
+            rows = await getLocalCanvasObjectsByDrawingId(drawingIdToLoad);
+          } catch (e) { console.warn("Object hydration failed; using stored snapshot", e); }
+          if (cancelled) return;
+          const snapshot = rows.length ? buildSnapshotFromObjectRows(rows, base) : normalizeSnapshotByFabricType(base);
+          await loadDrawing(snapshot, { isCancelled: () => cancelled });
+          if (!cancelled) {
+            setDefaultWorkName(drawing.name);
+            await persistSnapshotLocally(snapshot, { pendingSync: rows.some(row => row.sync_status === "pending") });
+          }
+        } else if (!drawingIdToLoad && navigator.onLine && draftRoomIdRef.current) {
+          const latest = await getLatestDrawingByRoom(draftRoomIdRef.current);
+          if (cancelled || !latest) return;
+          if (window.confirm("Найден временный черновик. Продолжить работу?")) {
+            await loadDrawing(latest.content, { isCancelled: () => cancelled });
+            draftRowIdRef.current = latest.id;
+            await persistSnapshotLocally(latest.content, { pendingSync: false });
           }
         }
-        const snapshot =
-          objectRows.length > 0
-            ? buildSnapshotFromObjectRows(objectRows, base)
-            : normalizeSnapshotByFabricType(base);
-        await loadDrawing(snapshot, { isCancelled: () => isCancelled });
-        if (objectRows.length > 0) {
-          await replaceDrawingCanvasObjectsLocal(drawingIdToLoad, objectRows);
+      } catch (e) {
+        if (!cancelled) {
+          const local = await getLocalCanvasSnapshot(localSnapshotId).catch(() => null);
+          if (local && !cancelled) await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
+          console.warn("Restore failed", e);
+          bumpNetworkError();
         }
-        await persistSnapshotLocally(snapshot, { pendingSync: false });
-        await persistToDexie(snapshot, { myBoardReconcile: false });
-      } catch (error) {
-        console.warn("Failed to load drawing:", error);
-        bumpNetworkError();
       } finally {
-        endNetworkOp();
-        isLoadingDrawingRef.current = false;
+        if (!cancelled) isLoadingDrawingRef.current = false;
       }
     };
-
     void run();
-    return () => {
-      isCancelled = true;
-    };
-  }, [drawingIdToLoad, loadDrawing, persistSnapshotLocally, persistToDexie]);
-
-  useEffect(() => {
-    if (!drawingIdToLoad) {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const { data, error } = await supabase
-          .from("canvas_objects")
-          .select("id,drawing_id,object_id,layer,payload,updated_at,last_sync_tstamp")
-          .eq("drawing_id", drawingIdToLoad);
-        if (error) {
-          throw error;
-        }
-        if (cancelled) {
-          return;
-        }
-        const rows = (data ?? []).map((row) =>
-          supabaseRowToCanvasObject({
-            id: String(row.id),
-            drawing_id: String(row.drawing_id),
-            object_id: String(row.object_id),
-            layer: String(row.layer),
-            payload: row.payload,
-            updated_at: String(row.updated_at ?? new Date().toISOString()),
-          }),
-        );
-        await replaceDrawingCanvasObjectsLocal(drawingIdToLoad, rows);
-      } catch (e) {
-        console.warn("Failed to hydrate Dexie from Supabase canvas_objects:", e);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [drawingIdToLoad]);
-
-  useEffect(() => {
-    if (!canvasesReady || drawingIdToLoad) {
-      return;
-    }
-    const imgCanvas = imgCanvasRef.current;
-    const textCanvas = textCanvasRef.current;
-    const drawCanvas = drawCanvasRef.current;
-    if (!imgCanvas || !textCanvas || !drawCanvas) {
-      return;
-    }
-    void (async () => {
-      try {
-        const snapshot = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
-        await persistSnapshotLocally(snapshot, { pendingSync: false });
-        await persistToDexie(snapshot);
-      } catch (e) {
-        console.warn("Initial local snapshot failed:", e);
-      }
-    })();
-  }, [buildDocumentSnapshot, canvasesReady, drawingIdToLoad, persistSnapshotLocally, persistToDexie]);
-
-  useEffect(() => {
-    if (!canvasesReady || drawingIdToLoad) {
-      return;
-    }
-    if (typeof navigator !== "undefined" && navigator.onLine) {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const snapshot = await loadSnapshotFromDexie();
-        if (!snapshot || cancelled) {
-          return;
-        }
-        isLoadingDrawingRef.current = true;
-        try {
-          await loadDrawing(snapshot);
-          await persistSnapshotLocally(snapshot, { pendingSync: true });
-        } finally {
-          isLoadingDrawingRef.current = false;
-        }
-      } catch (e) {
-        console.warn("Dexie offline load failed:", e);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [canvasesReady, drawingIdToLoad, loadDrawing, persistSnapshotLocally]);
-
-  useEffect(() => {
-    if (!canvasesReady) {
-      return;
-    }
-    const draftRoom = draftRoomIdRef.current;
-    if (!draftRoom || drawingIdToLoad) {
-      return;
-    }
-    let cancelled = false;
-    void (async () => {
-      try {
-        const expRaw = localStorage.getItem(DRAFT_EXPIRES_AT_KEY);
-        const expiresAt = expRaw ? Number(expRaw) : 0;
-        const now = Date.now();
-        const latest = await getLatestDrawingByRoom(draftRoom);
-        if (cancelled || !latest) {
-          return;
-        }
-        if (Number.isFinite(expiresAt) && expiresAt > now) {
-          const shouldResume = window.confirm(
-            "Найден временный черновик. Продолжить работу с последнего автосохранения?",
-          );
-          if (shouldResume) {
-            isLoadingDrawingRef.current = true;
-            try {
-              await loadDrawing(latest.content);
-              draftRowIdRef.current = latest.id;
-              setDefaultWorkName(latest.name.replace(/\s*\(черновик\)\s*$/i, ""));
-            } finally {
-              isLoadingDrawingRef.current = false;
-            }
-          }
-        } else if (latest.id) {
-          await deleteDrawingById(latest.id);
-          localStorage.removeItem(DRAFT_ROW_ID_KEY);
-          localStorage.removeItem(DRAFT_EXPIRES_AT_KEY);
-        }
-      } catch (e) {
-        console.warn("Draft resume check failed:", e);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [canvasesReady, drawingIdToLoad, loadDrawing]);
+    return () => { cancelled = true; };
+  }, [canvasesReady, drawingIdToLoad, localSnapshotId, loadDrawing, persistSnapshotLocally, bumpNetworkError]);
 
   useEffect(() => {
     if (!canvasesReady) {
@@ -1814,11 +1544,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       if (didManualSaveRef.current) {
         return;
       }
+      const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
+      if (!isLoadingDrawingRef.current && img && text && draw) {
+        void persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true }).catch(console.warn);
+      }
       void saveDraftSnapshot({ forcePreview: true });
     };
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
-  }, [saveDraftSnapshot]);
+  }, [saveDraftSnapshot, persistSnapshotLocally, snapshotFromCanvases]);
 
   useEffect(() => {
     isImageDeleteModeRef.current = isImageDeleteMode;
@@ -2016,26 +1750,26 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     didManualSaveRef.current = true;
     try {
       const content = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
-      const previewDataUrl = drawCanvas.toDataURL({
-        format: "png",
-        quality: 0.1,
-        multiplier: 1,
+      if (!navigator.onLine) throw new Error("Saved locally; cloud save needs a connection");
+      const previewBlob = await renderPreviewBlob(imgCanvas, textCanvas, drawCanvas);
+      const previewDataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result));
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(previewBlob);
       });
       const roomIdForSave =
         (typeof collabRoomId === "string" && collabRoomId.trim()) ||
         `saved:${crypto.randomUUID()}`;
       await upsertProjectLocal({
-        id: drawingIdToLoad ?? SUPABASE_DOCUMENT_ID,
+        id: drawingIdToLoad ?? localSnapshotId,
         name: trimmed,
         updated_at: content.savedAt,
       });
-      const created = await createDrawing({
-        name: trimmed,
-        content,
-        roomId: roomIdForSave,
-        previewUrl: previewDataUrl,
-      });
-      router.replace(`/?id=${created.id}`);
+      const input = { name: trimmed, content, roomId: roomIdForSave, previewUrl: previewDataUrl };
+      const created = drawingIdToLoad ? await updateDrawing({ id: drawingIdToLoad, ...input }) : await createDrawing(input);
+      await putLocalCanvasSnapshot(created.id, content, false);
+      router.replace(`/?id=${encodeURIComponent(created.id)}&room=${encodeURIComponent(collabRoomId)}`);
       publishSavedWorkCreated(created);
       requestSavedWorksRefresh();
       setSaveSuccessTick((n) => n + 1);
@@ -2049,16 +1783,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       localStorage.removeItem(DRAFT_ROW_ID_KEY);
       localStorage.removeItem(DRAFT_EXPIRES_AT_KEY);
       setDefaultWorkName(trimmed);
-      const toRemove = [...pendingImageStorageDeletesRef.current];
       pendingImageStorageDeletesRef.current.clear();
-      if (toRemove.length > 0) {
-        try {
-          await removeStorageObjects(toRemove);
-        } catch (e) {
-          console.warn("removeStorageObjects after save:", e);
-          bumpNetworkError();
-        }
-      }
     } catch (error) {
       console.warn("saveToSupabase failed:", error);
       bumpNetworkError();
