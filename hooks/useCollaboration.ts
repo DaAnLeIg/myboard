@@ -429,6 +429,8 @@ export async function upsertObjectOnCanvas(
           text: (data as { text?: string }).text,
           fontSize: (data as { fontSize?: number }).fontSize,
           fontFamily: (data as { fontFamily?: string }).fontFamily,
+          direction: data.direction === "rtl" ? "rtl" : "ltr",
+          textAlign: data.direction === "rtl" ? "right" : "left",
           fill: (data as { fill?: unknown }).fill,
           width: (data as { width?: number }).width,
         } as object);
@@ -448,7 +450,9 @@ export async function upsertObjectOnCanvas(
         fill: (data as { fill?: unknown }).fill as string | undefined,
         editable: true,
         objectCaching: false,
-        splitByGrapheme: true,
+        direction: data.direction === "rtl" ? "rtl" : "ltr",
+        textAlign: data.direction === "rtl" ? "right" : "left",
+        splitByGrapheme: data.direction !== "rtl",
       });
       if (collabId) {
         (box as FabricObject & { set: (k: string, v: string) => void }).set(COLLAB_ID_KEY, collabId);
@@ -790,6 +794,8 @@ export function useRoomCollaboration({
         width: (textObj as Textbox).width,
         fontSize: textObj.fontSize,
         fontFamily: textObj.fontFamily,
+        direction: textObj.direction,
+        textAlign: textObj.textAlign,
         fill: textObj.fill,
         [FORCE_EDIT_KEY]: forceEdit === true,
       };
@@ -869,6 +875,7 @@ export function useRoomCollaboration({
         originX: o.originX,
         originY: o.originY,
         stroke: o.stroke,
+        fill: o.fill,
         strokeWidth: o.strokeWidth,
         strokeLineCap: o.strokeLineCap,
         strokeLineJoin: o.strokeLineJoin,

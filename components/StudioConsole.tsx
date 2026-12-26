@@ -32,6 +32,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Slider } from "./ui/slider";
 import { ColorPicker } from "./ui/color-picker";
 import { BOARD_OUTER_MAX_CLASS } from "../lib/boardLayout";
+import type { ShapeTool } from "../utils/shapePath";
 import type { BoardChrome } from "../lib/boardTheme";
 
 const ICON = 1.75 as const;
@@ -47,7 +48,7 @@ export const STUDIO_CONSOLE_MOBILE_HEADER_PX = 64;
 /** @deprecated Используйте STUDIO_CONSOLE_HEIGHT_PX */
 export const TOOLBAR_HEIGHT_PX = STUDIO_CONSOLE_HEIGHT_PX;
 
-export type Tool = "pencil" | "eraser" | "text";
+export type Tool = "pencil" | "eraser" | "text" | ShapeTool;
 
 export const PENCIL_SWATCHES = [
   { key: "black", color: "#000000" },
@@ -63,7 +64,7 @@ export type TextSizeOption = 10 | 14 | 18;
 /** @see innerGroupClass / toolBtn* в StudioConsole (dark / ivory / light) */
 
 export type { BoardChrome } from "../lib/boardTheme";
-export type BoardExportFormat = "png" | "jpeg" | "pdf";
+export type BoardExportFormat = "png" | "jpeg" | "pdf" | "pdf-a4" | "pdf-a3";
 
 type StudioConsoleProps = {
   activeTool: Tool;
@@ -89,16 +90,22 @@ type StudioConsoleProps = {
   boardToolbarMaxClass: string;
   canUndo: boolean;
   onUndo: () => void;
+  canRedo: boolean;
+  onRedo: () => void;
+  onExportProject: () => void | Promise<void>;
+  onImportProject: () => void;
+  onImportPdf: () => void;
   onMyBoardInvert: () => void;
   onMyBoardComfort: () => void;
   onPaletteColor: (hex: string) => void;
   onPencilWidthChange: (nextWidth: 1 | 3 | 5) => void;
   onEraser: () => void;
+  onShape: (shape: ShapeTool) => void;
   onTextSize: (px: TextSizeOption) => void;
   onAddText: () => void;
   onAddImage: () => void;
   onToggleImageDelete: () => void;
-  onSaveToDatabase: (name: string) => void | Promise<void>;
+  onSaveToDatabase: (name: string, copy?: boolean) => void | Promise<void>;
   defaultWorkName: string;
   onExportBoard: (format: BoardExportFormat) => void | Promise<void>;
   onShareBoard?: () => Promise<boolean>;
@@ -127,11 +134,17 @@ export default function StudioConsole({
   boardToolbarMaxClass,
   canUndo,
   onUndo,
+  canRedo,
+  onRedo,
+  onExportProject,
+  onImportProject,
+  onImportPdf,
   onMyBoardInvert,
   onMyBoardComfort,
   onPaletteColor,
   onPencilWidthChange,
   onEraser,
+  onShape,
   onTextSize,
   onAddText,
   onAddImage,
@@ -444,6 +457,8 @@ export default function StudioConsole({
   );
 
   const [saveNameOpen, setSaveNameOpen] = useState(false);
+  const [saveCopy, setSaveCopy] = useState(false);
+  const [qrCode, setQrCode] = useState<{ invite: string; data: string } | null>(null);
   const [workName, setWorkName] = useState(defaultWorkName);
   const popoverId = useId();
   const sharePanelTitleId = useId();
@@ -471,18 +486,19 @@ export default function StudioConsole({
     return () => document.removeEventListener("mousedown", onDown);
   }, [saveNameOpen]);
 
-  const handleMainSaveClick = () => {
+  const handleMainSaveClick = (copy = false) => {
     if (isSavingToDrawings) {
       return;
     }
-    setWorkName((w) => (w.trim() ? w : defaultWorkName));
+    setSaveCopy(copy);
+    setWorkName(copy ? `${defaultWorkName} — ${t("action.copySuffix")}`.slice(0, 120) : defaultWorkName);
     setSaveNameOpen(true);
   };
 
   const handleConfirmSave = () => {
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
-    void Promise.resolve(onSaveToDatabase(name));
+    void Promise.resolve(onSaveToDatabase(name, saveCopy));
   };
 
   const buildRoomInviteUrl = (): string | null => {
@@ -1436,6 +1452,7 @@ export default function StudioConsole({
           aria-label={t("nav.ariaMore")}
           className={navMoreMenuSurface}
           style={{
+            maxHeight: `calc(100dvh - ${navMorePos.top + 8}px)`,
             top: navMorePos.top,
             left: navMorePos.left,
             width: NAV_MORE_MENU_W,
@@ -1464,13 +1481,20 @@ export default function StudioConsole({
               <span>{t("action.privacy")}</span>
             </Link>
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
+            {(["line", "rectangle", "circle", "arrow"] as const).map(shape => (
+              <button key={shape} type="button" role="menuitem" className={navMoreRow}
+                onClick={() => { closeNavMore(); onShape(shape); }}>
+                <span>{activeTool === shape ? "✓ " : ""}{t(`shape.${shape}`)}</span>
+              </button>
+            ))}
+
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
                 type="button"
-                onClick={handleMainSaveClick}
+                onClick={() => handleMainSaveClick(false)}
                 disabled={isSavingToDrawings}
                 className={cn(
-                  saveMenuRowClass(saveNameOpen),
+                  saveMenuRowClass(saveNameOpen && !saveCopy),
                   saveSuccessFlash &&
                     !isSavingToDrawings &&
                     (dark
@@ -1490,6 +1514,11 @@ export default function StudioConsole({
                   <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 )}
                 <span>{t("action.save")}</span>
+              </button>
+              <button type="button" role="menuitem" disabled={isSavingToDrawings}
+                className={saveMenuRowClass(saveNameOpen && saveCopy)} onClick={() => handleMainSaveClick(true)}>
+                <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
+                <span>{t("action.saveCopy")}</span>
               </button>
               {saveNameOpen && !isSavingToDrawings ? (
                 <div
@@ -1574,6 +1603,30 @@ export default function StudioConsole({
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("export.pdf")}</span>
               </button>
+              {(["pdf-a4", "pdf-a3"] as const).map(format => (
+                <button key={format} type="button" role="menuitem" className={navMoreRow}
+                  onClick={() => { closeNavMore(); void onExportBoard(format); }}>
+                  <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
+                  <span>{t(`export.${format}`)}</span>
+                </button>
+              ))}
+              <button type="button" role="menuitem" className={navMoreRow}
+                onClick={() => { closeNavMore(); void onExportProject(); }}>
+                <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
+                <span>{t("project.export")}</span>
+              </button>
+              <button type="button" role="menuitem" className={navMoreRow}
+                onClick={() => { closeNavMore(); onImportProject(); }}>
+                <span>{t("project.import")}</span>
+              </button>
+              <button type="button" role="menuitem" className={navMoreRow}
+                onClick={() => { closeNavMore(); onImportPdf(); }}>
+                <span>{t("project.importPdf")}</span>
+              </button>
+              <button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow, "disabled:opacity-40")}
+                onClick={() => { closeNavMore(); onRedo(); }}>
+                <span>{t("nav.redo")}</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1643,6 +1696,23 @@ export default function StudioConsole({
                 >
                   {t("share.copyLink")}
                 </button>
+                <button type="button" className={shareCopyBtn} disabled={!buildRoomInviteUrl()}
+                  onClick={async () => {
+                    const invite = buildRoomInviteUrl();
+                    if (!invite) return;
+                    try {
+                      const { toDataURL } = await import("qrcode");
+                      const data = await toDataURL(invite, { width: 220, margin: 4, errorCorrectionLevel: "M" });
+                      setQrCode({ invite, data });
+                    } catch (err) {
+                      console.warn("QR generation failed", err);
+                      onBackgroundNetworkError?.();
+                    }
+                  }}>{t("share.qr")}</button>
+                {qrCode?.invite === buildRoomInviteUrl() && qrCode ? (
+                  <img src={qrCode.data} alt={t("share.qr")} width={220} height={220} className="mx-auto mt-2 max-w-full rounded bg-white" />
+                ) : null}
+
               </div>
             </div>
 
