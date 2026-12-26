@@ -1,20 +1,23 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { useSearchParams } from "next/navigation";
+import { Suspense, useEffect } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import Canvas from "../../components/Canvas";
 import { LoadingPage } from "../../components/LoadingPage";
 
 function HomeContent() {
   const searchParams = useSearchParams();
-  const [selectedDrawingId, setSelectedDrawingId] = useState<string | null>(null);
-
+  const selectedDrawingId = searchParams.get("id") ?? searchParams.get("drawing");
+  const room = searchParams.get("room") ?? "";
+  const router = useRouter();
   useEffect(() => {
-    const id = searchParams.get("id") ?? searchParams.get("drawing");
-    setSelectedDrawingId(id ?? null);
-  }, [searchParams]);
-
-  return <Canvas selectedDrawingId={selectedDrawingId} />;
+    if (room) return;
+    const query = new URLSearchParams(searchParams.toString());
+    query.set("room", crypto.randomUUID());
+    router.replace(`/?${query.toString()}`);
+  }, [room, router, searchParams]);
+  if (!room) return <LoadingPage />;
+  return <Canvas key={`${selectedDrawingId ?? ""}:${room}`} selectedDrawingId={selectedDrawingId} />;
 }
 
 export default function Home() {
