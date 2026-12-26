@@ -33,12 +33,15 @@ export async function putLocalCanvasSnapshot(
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_SNAPSHOTS, "readwrite");
-    tx.objectStore(STORE_SNAPSHOTS).put({
-      id,
-      snapshot,
-      updatedAt: Date.now(),
-      pendingSync,
-    } satisfies LocalCanvasSnapshotRow);
+    const store = tx.objectStore(STORE_SNAPSHOTS);
+    const existing = store.get(id);
+    existing.onsuccess = () => {
+      const prior = existing.result as LocalCanvasSnapshotRow | undefined;
+      // An older network acknowledgement must not overwrite a newer local save.
+      if (prior && Date.parse(prior.snapshot.savedAt) > Date.parse(snapshot.savedAt)) return;
+      store.put({ id, snapshot, updatedAt: Date.now(), pendingSync } satisfies LocalCanvasSnapshotRow);
+    };
+    tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error ?? new Error("IndexedDB put failed"));
   });

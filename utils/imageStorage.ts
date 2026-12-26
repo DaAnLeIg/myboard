@@ -52,7 +52,7 @@ function extensionFromMime(mime: string, fallback: string) {
 
 export type UploadResult = { publicUrl: string; storagePath: string };
 const A4_MAX_WIDTH_PX = 2480;
-const A4_JPEG_QUALITY = 0.8;
+const A4_JPEG_QUALITY = 0.92;
 
 async function blobToImageElement(blob: Blob): Promise<HTMLImageElement> {
   const objectUrl = URL.createObjectURL(blob);
@@ -71,7 +71,7 @@ async function blobToImageElement(blob: Blob): Promise<HTMLImageElement> {
 }
 
 async function compressImageForA4(blob: Blob): Promise<Blob> {
-  if (!blob.type.startsWith("image/")) {
+  if (!["image/jpeg", "image/png", "image/webp"].includes(blob.type)) {
     return blob;
   }
   const img = await blobToImageElement(blob);
@@ -95,8 +95,8 @@ async function compressImageForA4(blob: Blob): Promise<Blob> {
   context.drawImage(img, 0, 0, targetWidth, targetHeight);
   return await new Promise((resolve) => {
     canvas.toBlob(
-      (resizedBlob) => resolve(resizedBlob ?? blob),
-      "image/jpeg",
+      (resizedBlob) => resolve(resizedBlob?.type === blob.type ? resizedBlob : blob),
+      blob.type,
       A4_JPEG_QUALITY,
     );
   });
@@ -110,14 +110,12 @@ export async function uploadImageBlob(
   opts?: { extension?: string; contentType?: string },
 ): Promise<UploadResult> {
   const preparedBlob = await compressImageForA4(blob);
-  const ext =
-    opts?.extension ??
-    extensionFromMime(opts?.contentType || preparedBlob.type || blob.type || "image/png", "png");
+  const ext = extensionFromMime(preparedBlob.type || blob.type || opts?.contentType || "", opts?.extension ?? "bin");
   const storagePath = `uploads/${uuidv4()}.${ext}`;
   const contentType =
-    opts?.contentType ||
     preparedBlob.type ||
     blob.type ||
+    opts?.contentType ||
     (ext === "png" ? "image/png" : "application/octet-stream");
 
   const { error: uploadError } = await supabase.storage

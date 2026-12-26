@@ -1,7 +1,6 @@
 import { supabase } from "./supabaseClient";
 import { getOrCreateOwnerToken } from "./ownerToken";
 import { v4 as uuidv4 } from "uuid";
-import { removeStorageObjects, tryParseStoragePathFromPublicUrl } from "./imageStorage";
 
 export type CanvasSnapshot = {
   imgLayer: unknown;
@@ -60,40 +59,25 @@ export async function createDrawing(input: CreateDrawingInput) {
   return data as DrawingRow;
 }
 
-export async function listDrawings(limit = 30) {
+export async function listDrawings(limit = Infinity): Promise<DrawingRow[]> {
   const ownerToken = getOrCreateOwnerToken();
-  let { data, error } = await supabase
-    .from("drawings")
-    .select("id, created_at, name, content, preview_url, room_id")
-    .eq("owner_token", ownerToken)
-    .order("created_at", { ascending: false })
-    .limit(limit);
-
-  const errCode =
-    error && typeof error === "object" && "code" in error
-      ? (error as { code?: string }).code
-      : undefined;
-  const errMessage = error?.message ?? "";
-  const shouldFallbackToLegacyQuery =
-    errCode === "42703" || /owner_token/i.test(errMessage);
-
-  // Backward compatibility: in databases where owner_token migration
-  // has not been applied yet, fall back to a legacy read query.
-  if (shouldFallbackToLegacyQuery) {
-    const fallback = await supabase
+  const rows: DrawingRow[] = [];
+  const pageSize = 100;
+  while (rows.length < limit) {
+    const count = Math.min(pageSize, limit - rows.length);
+    const { data, error } = await supabase
       .from("drawings")
       .select("id, created_at, name, content, preview_url, room_id")
+      .eq("owner_token", ownerToken)
       .order("created_at", { ascending: false })
-      .limit(limit);
-    data = fallback.data;
-    error = fallback.error;
+      .order("id", { ascending: false })
+      .range(rows.length, rows.length + count - 1);
+    if (error) throw error; // Fail closed: no unscoped legacy fallback.
+    const page = (data ?? []) as DrawingRow[];
+    rows.push(...page);
+    if (page.length < count) break;
   }
-
-  if (error) {
-    throw error;
-  }
-
-  return (data ?? []) as DrawingRow[];
+  return rows;
 }
 
 export async function getDrawingById(id: string) {
@@ -163,51 +147,12 @@ export async function updateDrawing(input: UpdateDrawingInput) {
 
 export async function deleteDrawingById(id: string) {
   const ownerToken = getOrCreateOwnerToken();
-  const { data: row, error: fetchError } = await supabase
-    .from("drawings")
-    .select("content, preview_url")
-    .eq("id", id)
-    .eq("owner_token", ownerToken)
-    .maybeSingle();
-  if (fetchError) {
-    throw fetchError;
-  }
+  // Storage files may be referenced by several drawings, drafts or collaborators.
+  // Delete only the drawing; orphan collection must be a server-side operation.
   const { error } = await supabase
     .from("drawings")
     .delete()
     .eq("id", id)
     .eq("owner_token", ownerToken);
-  if (error) {
-    throw error;
-  }
-  const paths = new Set<string>();
-  const collect = (value: unknown) => {
-    if (typeof value === "string") {
-      const parsed = tryParseStoragePathFromPublicUrl(value);
-      if (parsed) {
-        paths.add(parsed);
-      }
-      return;
-    }
-    if (Array.isArray(value)) {
-      for (const item of value) {
-        collect(item);
-      }
-      return;
-    }
-    if (value && typeof value === "object") {
-      for (const nested of Object.values(value as Record<string, unknown>)) {
-        collect(nested);
-      }
-    }
-  };
-  if (row?.content) {
-    collect(row.content);
-  }
-  if (row?.preview_url) {
-    collect(row.preview_url);
-  }
-  if (paths.size > 0) {
-    await removeStorageObjects([...paths]);
-  }
+  if (error) throw error;
 }

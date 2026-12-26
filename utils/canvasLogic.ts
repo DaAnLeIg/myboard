@@ -95,8 +95,13 @@ export async function prepareImageLayerForSnapshot(imgCanvas: fabric.Canvas): Pr
       const { publicUrl, storagePath } = await uploadImageBlob(blob, {
         contentType: blob.type,
       });
+      const oldWidth = obj.width, oldHeight = obj.height;
       await obj.setSrc(publicUrl, { crossOrigin: "anonymous" });
-      obj.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous" });
+      obj.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous",
+        scaleX: obj.scaleX * oldWidth / Math.max(1, obj.width),
+        scaleY: obj.scaleY * oldHeight / Math.max(1, obj.height),
+      });
+      obj.setCoords();
       imgCanvas.requestRenderAll();
     } else if (src.startsWith("blob:")) {
       const res = await fetch(src);
@@ -104,8 +109,13 @@ export async function prepareImageLayerForSnapshot(imgCanvas: fabric.Canvas): Pr
       const { publicUrl, storagePath } = await uploadImageBlob(blob, {
         contentType: blob.type,
       });
+      const oldWidth = obj.width, oldHeight = obj.height;
       await obj.setSrc(publicUrl, { crossOrigin: "anonymous" });
-      obj.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous" });
+      obj.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous",
+        scaleX: obj.scaleX * oldWidth / Math.max(1, obj.width),
+        scaleY: obj.scaleY * oldHeight / Math.max(1, obj.height),
+      });
+      obj.setCoords();
       imgCanvas.requestRenderAll();
     }
   }
@@ -133,10 +143,22 @@ export async function insertImageFromFile(
   const ext = file.name.includes(".")
     ? file.name.slice(file.name.lastIndexOf(".") + 1)
     : "png";
-  const { publicUrl, storagePath } = await uploadImageBlob(file, {
-    contentType: file.type || "image/png",
-    extension: ext,
-  });
+  let source: string;
+  let storagePath: string | undefined;
+  try {
+    if (!navigator.onLine) throw new Error("Offline");
+    const uploaded = await uploadImageBlob(file, { contentType: file.type || "image/png", extension: ext });
+    source = uploaded.publicUrl;
+    storagePath = uploaded.storagePath;
+  } catch {
+    // Data URLs remain valid across reloads, unlike blob URLs.
+    source = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(file);
+    });
+  }
 
   let canvasWidth = imgCanvas.getWidth();
   let canvasHeightCurrent = imgCanvas.getHeight();
@@ -148,10 +170,8 @@ export async function insertImageFromFile(
     canvasHeightCurrent = imgCanvas.getHeight();
   }
 
-  const image = await fabric.FabricImage.fromURL(publicUrl, {
-    crossOrigin: "anonymous",
-  });
-  image.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous" });
+  const image = await fabric.FabricImage.fromURL(source, storagePath ? { crossOrigin: "anonymous" } : {});
+  if (storagePath) image.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous" });
   const sourceWidth = image.width ?? canvasWidth;
   const minImageWidth = MIN_IMAGE_WIDTH_RATIO * canvasWidth;
 

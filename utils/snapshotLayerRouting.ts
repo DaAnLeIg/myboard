@@ -114,6 +114,19 @@ export function buildSnapshotFromObjectRows(
     string,
     { t: number; L: "img" | "text" | "draw"; json: Record<string, unknown> }
   >();
+  const baseTime = Date.parse(base.savedAt) || 0;
+  const baseItems = [
+    ...layerObjectsFromSnapshotLayer(base.imgLayer).map(v => ({ v, layer: "img" })),
+    ...layerObjectsFromSnapshotLayer(base.textLayer).map(v => ({ v, layer: "text" })),
+    ...layerObjectsFromSnapshotLayer(base.drawLayer).map(v => ({ v, layer: "draw" })),
+  ];
+  for (const [i, {v, layer}] of baseItems.entries()) {
+    if (!v || typeof v !== "object" || Array.isArray(v)) continue;
+    const json = v as Record<string, unknown>;
+    const id = typeof json.mbCollabId === "string" ? json.mbCollabId :
+      typeof json.id === "string" ? json.id : `legacy-${i}`;
+    latest.set(id, { t: Number(json.mbUpdatedAt) || baseTime, L: classifyLayerFromFabricType(json, layer), json });
+  }
   for (const row of rows) {
     const t = row.last_updated;
     const p = { ...row.fabric_json };
@@ -125,6 +138,7 @@ export function buildSnapshotFromObjectRows(
     latest.set(row.object_id, { t, L, json: p });
   }
   for (const { L, json } of latest.values()) {
+    if (json.mbDeleted === true) continue;
     if (L === "img") {
       img.push(json);
     } else if (L === "text") {
