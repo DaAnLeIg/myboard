@@ -1,4 +1,5 @@
 import type { AppLocale } from "./locale-config";
+import { HEBREW } from "./hebrew";
 import { LOCALE_ORDER } from "./locale-config";
 
 export type I18nVars = Readonly<Record<string, string | number>>;
@@ -19,6 +20,7 @@ const L = (ru: string, en: string, cs: string, esar: string, hu: string, de: str
   de,
   hi,
   ar,
+  he: en,
 });
 
 /** All UI + privacy. Order: RU, EN, CS, ES-AR, HU, DE, HI, AR. */
@@ -58,7 +60,7 @@ const ENTRIES: Entry[] = [
   ],
   [
     "nav.undo",
-    L("Отменить (до 5 шагов)", "Undo (up to 5 steps)", "Zpět (až 5 kroků)", "Deshacer (hasta 5 pasos)", "Visszavonás (max. 5 lépés)", "Rückgängig (bis zu 5 Schritte)", "पूर्ववत (5 चरण)", "تراجع (حتى 5 خطوات)"),
+    L("Отменить (до 24 шагов)", "Undo (up to 24 steps)", "Zpět (až 24 kroků)", "Deshacer (hasta 24 pasos)", "Visszavonás (max. 24 lépés)", "Rückgängig (bis zu 24 Schritte)", "पूर्ववत (24 चरण)", "تراجع (حتى 24 خطوات)"),
   ],
   [
     "room.participantsTitle",
@@ -523,6 +525,30 @@ const ENTRIES: Entry[] = [
   ],
 ];
 
+const EXTRA: Record<string, [string, string]> = {
+  "library.localDraft": ["Локальный черновик", "Local draft"],
+  "library.localDrafts": ["Черновики на этом устройстве", "Drafts on this device"],
+  "library.noCloudWorks": ["Нет облачных работ.", "No cloud works."],
+  "library.search": ["Поиск работ", "Search works"],
+  "shape.line": ["Прямая линия", "Straight line"],
+  "shape.rectangle": ["Прямоугольник", "Rectangle"],
+  "shape.circle": ["Окружность", "Circle"],
+  "shape.arrow": ["Стрелка", "Arrow"],
+  "nav.redo": ["Повторить", "Redo"],
+  "action.saveCopy": ["Сохранить копию", "Save a copy"],
+  "action.copySuffix": ["копия", "copy"],
+  "export.pdf-a4": ["PDF — A4 (страницы)", "PDF — A4 pages"],
+  "export.pdf-a3": ["PDF — A3 (страницы)", "PDF — A3 pages"],
+  "project.export": ["Скачать редактируемый проект", "Download editable project"],
+  "project.importPdf": ["Импорт PDF для аннотаций", "Import PDF to annotate"],
+  "project.pdfError": ["Не удалось открыть PDF. Лимит: 8 страниц, 20 МБ; защищённые и слишком большие документы не поддерживаются.", "Could not open PDF. Limit: 8 pages, 20 MB; encrypted and oversized documents are not supported."],
+  "project.import": ["Открыть редактируемый проект", "Open editable project"],
+  "project.exportError": ["Не удалось экспортировать проект. Проверь изображения и размер документа.", "Could not export project. Check images and document size."],
+  "project.importError": ["Не удалось открыть проект. Проверь формат MyBoard и размер файла.", "Could not open project. Check the MyBoard format and file size."],
+  "project.importConfirm": ["Открыть проект в новой комнате? Текущая работа сохранится на устройстве.", "Open the project in a new room? The current work will be preserved on this device."],
+  "share.qr": ["QR-код приглашения", "Invitation QR code"],
+};
+
 const built: { byLocale: Record<AppLocale, Record<string, string>> } = (() => {
   const byLocale = {} as Record<AppLocale, Record<string, string>>;
   for (const l of LOCALE_ORDER) {
@@ -533,6 +559,10 @@ const built: { byLocale: Record<AppLocale, Record<string, string>> } = (() => {
       byLocale[l]![k] = row[l];
     }
   }
+  for (const [key, [ru, en]] of Object.entries(EXTRA)) {
+    byLocale.ru[key] = ru; byLocale.en[key] = en;
+  }
+  Object.assign(byLocale.he, HEBREW);
   return { byLocale };
 })();
 

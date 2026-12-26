@@ -2,7 +2,7 @@
  * BCP-47 / language ids used in MyBoard. "es-AR" is Argentine Spanish.
  * "hi" — Hindi (India) Devanagari keyboard / script.
  */
-export type AppLocale = "ru" | "en" | "cs" | "es-AR" | "hu" | "de" | "hi" | "ar";
+export type AppLocale = "ru" | "en" | "cs" | "es-AR" | "hu" | "de" | "hi" | "ar" | "he";
 
 export const LOCALE_ORDER: AppLocale[] = [
   "ru",
@@ -13,6 +13,7 @@ export const LOCALE_ORDER: AppLocale[] = [
   "de",
   "hi",
   "ar",
+  "he",
 ];
 
 /** Название языка на самом языке (для списка в переключателе). */
@@ -25,6 +26,7 @@ export const LOCALE_ENDONYMS: Record<AppLocale, string> = {
   de: "Deutsch",
   hi: "हिन्दी",
   ar: "العربية",
+  he: "עברית",
 };
 
 export const BCP47_BY_LOCALE: Record<AppLocale, string> = {
@@ -36,6 +38,7 @@ export const BCP47_BY_LOCALE: Record<AppLocale, string> = {
   de: "de",
   hi: "hi",
   ar: "ar",
+  he: "he",
 };
 
 export const IS_UI_RTL: Record<AppLocale, boolean> = {
@@ -47,6 +50,7 @@ export const IS_UI_RTL: Record<AppLocale, boolean> = {
   de: false,
   hi: false,
   ar: true,
+  he: true,
 };
 
 export const IS_TEXT_RTL: Record<AppLocale, boolean> = IS_UI_RTL;
