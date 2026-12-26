@@ -61,3 +61,27 @@ export async function getLocalCanvasSnapshot(
   db.close();
   return row;
 }
+
+export type LocalDraftInfo = { id: string; updatedAt: number };
+/** List recoverable drafts without keeping complete image snapshots in React state. */
+export async function listLocalDrafts(): Promise<LocalDraftInfo[]> {
+  const db = await openDb();
+  try {
+    return await new Promise<LocalDraftInfo[]>((resolve, reject) => {
+      const tx = db.transaction(STORE_SNAPSHOTS, "readonly");
+      const req = tx.objectStore(STORE_SNAPSHOTS).openCursor(IDBKeyRange.bound("draft:", "draft:\uffff"));
+      const result: LocalDraftInfo[] = [];
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) { resolve(result.sort((a, b) => b.updatedAt - a.updatedAt)); return; }
+        const row = cursor.value as LocalCanvasSnapshotRow;
+        if ([row.snapshot.imgLayer, row.snapshot.textLayer, row.snapshot.drawLayer].some(
+          layer => layer && typeof layer === "object" && Array.isArray((layer as { objects?: unknown[] }).objects)
+            && ((layer as { objects: unknown[] }).objects.length > 0)
+        )) result.push({ id: row.id, updatedAt: row.updatedAt });
+        cursor.continue();
+      };
+      req.onerror = () => reject(req.error);
+    });
+  } finally { db.close(); }
+}
