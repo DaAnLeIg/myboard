@@ -556,7 +556,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           }
         }
 
-        const name = `${defaultWorkName || "MyBoard"} (черновик)`;
+        const name = `${defaultWorkName || "MyBoard"} (${t("library.localDraft")})`;
         const existingId = draftRowIdRef.current;
         if (existingId) {
           const updated = await updateDrawing({
@@ -1044,7 +1044,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   }, [performRedo, performUndo]);
 
   const handleNewDocument = useCallback(async () => {
-    if (!window.confirm("Создать новый документ? Текущая доска останется в локальном хранилище.")) return;
+    if (!window.confirm(t("document.newConfirm"))) return;
     const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
     if (!img || !text || !draw) return;
     try {
@@ -1060,7 +1060,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       console.warn("Could not preserve current document", e);
       bumpNetworkError();
     }
-  }, [snapshotFromCanvases, persistSnapshotLocally, drawingIdToLoad, syncPendingLocalSnapshot, saveDraftSnapshot, bumpNetworkError]);
+  }, [snapshotFromCanvases, persistSnapshotLocally, drawingIdToLoad, syncPendingLocalSnapshot, saveDraftSnapshot, bumpNetworkError, t]);
 
   useEffect(() => {
     if (
@@ -1666,7 +1666,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         } else if (!drawingIdToLoad && navigator.onLine && draftRoomIdRef.current) {
           const latest = await getLatestDrawingByRoom(draftRoomIdRef.current);
           if (cancelled || !latest) return;
-          if (window.confirm("Найден временный черновик. Продолжить работу?")) {
+          if (window.confirm(t("document.recoverConfirm"))) {
             await loadDrawing(latest.content, { isCancelled: () => cancelled });
             draftRowIdRef.current = latest.id;
             await persistSnapshotLocally(latest.content, { pendingSync: false });
@@ -2161,7 +2161,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     const shareUrl = typeof window !== "undefined" ? window.location.href : undefined;
     const shareData: ShareData = {
       title: "MyBoard",
-      text: "Скриншот моей доски",
+      text: t("share.screenshot"),
       url: shareUrl,
       files: [file],
     };
@@ -2396,7 +2396,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
 
       {activeTool==="pan" && !isImageDeleteMode && <div
         data-testid="document-pan-surface"
-        aria-label="Pan document"
+        aria-label={t("tools.pan")}
         className="absolute inset-x-0 bottom-0 z-[50] touch-none cursor-grab active:cursor-grabbing"
         style={{top:topChromePx}}
         onPointerDown={e=>{

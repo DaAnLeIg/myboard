@@ -1,5 +1,7 @@
 import type { AppLocale } from "./locale-config";
 import { HEBREW } from "./hebrew";
+import { EAST_ASIAN } from "./east-asian";
+import { LOCALIZED_COMMANDS } from "./localized-commands";
 import { LOCALE_ORDER } from "./locale-config";
 
 export type I18nVars = Readonly<Record<string, string | number>>;
@@ -21,6 +23,8 @@ const L = (ru: string, en: string, cs: string, esar: string, hu: string, de: str
   hi,
   ar,
   he: en,
+  zh: en,
+  ja: en,
 });
 
 /** All UI + privacy. Order: RU, EN, CS, ES-AR, HU, DE, HI, AR. */
@@ -563,6 +567,11 @@ const built: { byLocale: Record<AppLocale, Record<string, string>> } = (() => {
     byLocale.ru[key] = ru; byLocale.en[key] = en;
   }
   Object.assign(byLocale.he, HEBREW);
+  Object.assign(byLocale.zh, EAST_ASIAN.zh);
+  Object.assign(byLocale.ja, EAST_ASIAN.ja);
+  for (const [locale, dict] of Object.entries(LOCALIZED_COMMANDS)) {
+    if (locale in byLocale) Object.assign(byLocale[locale as AppLocale], dict);
+  }
   return { byLocale };
 })();
 

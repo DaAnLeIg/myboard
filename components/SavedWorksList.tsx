@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Loader2 } from "lucide-react";
+import { useLocale } from "../contexts/LocaleContext";
 import { useSavedWorksRefresh } from "../contexts/SavedWorksRefreshContext";
 import { listDrawings, type DrawingRow } from "../utils/drawingsApi";
 
@@ -14,6 +15,7 @@ export default function SavedWorksList({
   selectedDrawingId,
   onSelectDrawing,
 }: SavedWorksListProps) {
+  const {t,localeBcp47}=useLocale();
   const [items, setItems] = useState<DrawingRow[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,13 +29,13 @@ export default function SavedWorksList({
       setItems(data);
     } catch (loadError) {
       const message =
-        loadError instanceof Error ? loadError.message : "Неизвестная ошибка";
+        loadError instanceof Error ? loadError.message : t("library.loadErrDef");
       setError(message);
       setItems([]);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -67,18 +69,18 @@ export default function SavedWorksList({
   return (
     <section className="mx-auto w-full max-w-[1200px] px-4 py-8">
       <div className="mb-4">
-        <h2 className="text-lg font-semibold text-zinc-900">Сохраненные работы</h2>
+        <h2 className="text-lg font-semibold text-zinc-900">{t("library.sub")}</h2>
       </div>
 
       {isLoading ? (
         <div className="flex items-center gap-2 py-2 text-zinc-500" aria-busy="true" aria-live="polite">
           <Loader2 className="h-4 w-4 shrink-0 animate-spin" strokeWidth={1.75} aria-hidden />
-          <span className="sr-only">Загрузка списка</span>
+          <span className="sr-only">{t("library.loadList")}</span>
         </div>
       ) : null}
-      {error ? <p className="text-sm text-red-600">Ошибка: {error}</p> : null}
+      {error ? <p className="text-sm text-red-600">{t("library.loadErr")}: {error}</p> : null}
       {!isLoading && !error && items.length === 0 ? (
-        <p className="text-sm text-zinc-600">Пока нет сохраненных работ.</p>
+        <p className="text-sm text-zinc-600">{t("library.empty")}</p>
       ) : null}
 
       <div className="space-y-2">
@@ -97,8 +99,8 @@ export default function SavedWorksList({
             <div className="font-medium">ID: {item.id}</div>
             <div className="text-xs text-zinc-500">
               {item.created_at
-                ? new Date(item.created_at).toLocaleString()
-                : "Дата не указана"}
+                ? new Date(item.created_at).toLocaleString(localeBcp47)
+                : t("library.noDate")}
             </div>
           </button>
         ))}

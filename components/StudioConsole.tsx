@@ -167,7 +167,7 @@ export default function StudioConsole({
   onNewDocument,
 }: StudioConsoleProps) {
   const path = usePathname();
-  const { t, locale } = useLocale();
+  const { t } = useLocale();
   const { isOpen: libraryOpen, open: openLibrary } = useLibraryModal();
   const isHome = path === "/";
   const isLibrary = libraryOpen;
@@ -777,8 +777,8 @@ export default function StudioConsole({
       flashRefreshError();
       return;
     }
-    const subject = encodeURIComponent("Приглашение в MyBoard");
-    const body = encodeURIComponent(`Присоединяйся к доске MyBoard:\n${url}`);
+    const subject = encodeURIComponent(t("share.subject"));
+    const body = encodeURIComponent(t("share.joinText",{url}));
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
@@ -827,7 +827,7 @@ export default function StudioConsole({
   const textButton = <Popover open={textSettingsOpen} onOpenChange={setTextSettingsOpen}>
     <PopoverTrigger asChild>
       <button type="button" className={cn(toolButtonBase,"h-8 w-8 touch-none select-none",isTextActive?toolButtonActive:toolButtonInactive)}
-        aria-label={t("text.addNew")} title={locale==="ru"?"Текст: удерживай для настроек":"Text: hold for settings"}
+        aria-label={t("text.addNew")} title={t("text.holdSettings")}
         onPointerDown={e=>{
           if(!e.isPrimary||e.button!==0)return;
           clearTextLongTimer();textLongConsumed.current=false;
@@ -841,14 +841,14 @@ export default function StudioConsole({
     </PopoverTrigger>
     <PopoverContent side="top" align="center" onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
       className={cn("w-52",dark&&"border-zinc-600 bg-zinc-800 text-zinc-100",ivory&&"border-stone-300 bg-[#f4efe4] text-stone-900")}>
-      <div className="text-xs font-medium">{locale==="ru"?"Размер текста":"Text size"}</div>
+      <div className="text-xs font-medium">{t("text.sizeGroup")}</div>
       <div className="my-2 flex gap-2" role="group" aria-label={t("text.sizeGroup")}>
         {([10,14,18] as const).map(n=><button type="button" key={n} aria-label={t("text.allN",{n})} aria-pressed={textFontSize===n}
           className={cn(toolButtonBase,"h-9 flex-1",textFontSize===n?toolButtonActive:toolButtonInactive)} onPointerDown={e=>e.preventDefault()} onClick={()=>onTextSize(n)}>
           <span style={{fontSize:n}}>T</span><span className="ml-1 text-[10px]">{n}</span>
         </button>)}
       </div>
-      <div className="text-xs font-medium">{locale==="ru"?"Шрифт":"Font"}</div>
+      <div className="text-xs font-medium">{t("text.font")}</div>
       <div className="mt-1 flex gap-1">
         {(["Arial","Verdana"] as const).map(font=><button key={font} type="button" aria-pressed={textFontFamily===font}
           className={cn("flex-1 rounded-md px-2 py-2 text-xs",textFontFamily===font?toolButtonActive:toolButtonInactive)}
@@ -870,26 +870,17 @@ export default function StudioConsole({
   const [polygonSides, setPolygonSides] = useState(5);
   const [prismSides, setPrismSides] = useState(3);
   const [geometryMenu, setGeometryMenu] = useState<"2d" | "3d" | null>(null);
-  const shapeLabels: Record<string, [string, string]> = {
-    line:["Прямая","Line"],arrow:["Стрелка","Arrow"],circle:["Круг","Circle"],oval:["Овал","Ellipse"],
-    rectangle:["Прямоугольник","Rectangle"],triangle:["Треугольник","Triangle"],polygon:["Многоугольник","Polygon"],
-    curve:["Кривая","Curve"],wave:["Волнистая","Wave"],dashed:["Пунктир","Dashed"],
-    sphere:["Шар","Sphere"],cube:["Куб","Cube"],cuboid:["Параллелепипед","Cuboid"],cone:["Конус","Cone"],
-    cylinder:["Цилиндр","Cylinder"],prism:["Призма","Prism"],pyramid:["Пирамида","Pyramid"],
-    tetrahedron:["Тетраэдр","Tetrahedron"],octahedron:["Октаэдр","Octahedron"],decahedron:["Декаэдр","Decahedron"],
-    dodecahedron:["Додекаэдр","Dodecahedron"],icosahedron:["Икосаэдр","Icosahedron"],
-  };
   const geometryTools = (
     <div className={cn(innerGroupClass, "shrink-0 self-start")}>
       <button type="button" onClick={onPan} aria-pressed={activeTool==="pan"}
-        aria-label={locale==="ru"?"Перемещение документа":"Pan document"} title={locale==="ru"?"Перемещение документа":"Pan document"}
+        aria-label={t("tools.pan")} title={t("tools.pan")}
         className={cn(toolButtonBase,"h-8 w-8 rounded-md",activeTool==="pan"?toolButtonActive:toolButtonInactive)}>
         <Move className="h-4 w-4" strokeWidth={ICON} aria-hidden />
       </button>
       {(["2d","3d"] as const).map(kind => (
         <Popover key={kind} open={geometryMenu === kind} onOpenChange={open=>setGeometryMenu(open?kind:null)}>
           <PopoverTrigger asChild>
-            <button type="button" aria-label={kind==="2d"?(locale==="ru"?"Плоские фигуры":"2D shapes"):(locale==="ru"?"Объёмные фигуры":"3D shapes")}
+            <button type="button" aria-label={t(kind==="2d"?"shape.2d":"shape.3d")}
               className={cn(toolButtonBase,"h-8 w-8 rounded-md text-xs font-semibold",geometryMenu===kind?toolButtonActive:toolButtonInactive)}>
               {kind==="2d"?"△":"3D"}
             </button>
@@ -897,7 +888,7 @@ export default function StudioConsole({
           <PopoverContent align="end" className={cn("z-[100] max-h-[65dvh] w-[min(320px,calc(100vw-24px))] overflow-y-auto p-2",
             dark && "border-zinc-600 bg-zinc-800 text-zinc-100", ivory && "border-stone-300 bg-[#f4efe4] text-stone-900")}>
             <label className="mb-2 flex items-center justify-between gap-2 text-xs">
-              {locale==="ru"?"Число сторон":"Number of sides"}
+              {t("shape.sides")}
               <select className="rounded border bg-transparent px-2 py-1" value={kind==="2d"?polygonSides:prismSides}
                 onChange={e=>kind==="2d"?setPolygonSides(Number(e.target.value)):setPrismSides(Number(e.target.value))}>
                 {Array.from({length:10},(_,i)=>i+3).map(n=><option key={n} value={n} className="text-black">{n}</option>)}
@@ -907,7 +898,7 @@ export default function StudioConsole({
               {(kind==="2d"?SHAPES_2D:SHAPES_3D).map(item=>{
                 const key=item.split(":")[0];
                 const shape:ShapeTool=key==="polygon"?`polygon:${polygonSides}`:key==="prism"?`prism:${prismSides}`:item;
-                const label=shapeLabels[key][locale==="ru"?0:1];
+                const label=t(`shape.${key}`);
                 const d=shapePath(shape,{x:12,y:12},{x:52,y:52})??"";
                 return <button key={item} type="button" title={label} aria-label={label} aria-pressed={activeTool===shape}
                   onClick={()=>{onShape(shape);setGeometryMenu(null);}}

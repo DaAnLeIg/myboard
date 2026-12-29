@@ -35,8 +35,12 @@ function readInitialLocale(): AppLocale {
   if (typeof window === "undefined") {
     return "en";
   }
-  const raw = localStorage.getItem(LOCALE_STORAGE_KEY);
-  return isAppLocale(raw) ? raw : "en";
+  try {
+    const raw = localStorage.getItem(LOCALE_STORAGE_KEY);
+    return isAppLocale(raw) ? raw : "en";
+  } catch {
+    return "en";
+  }
 }
 
 export function LocaleProvider({ children }: { children: ReactNode }) {

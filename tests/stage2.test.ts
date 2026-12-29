@@ -68,3 +68,15 @@ it("lists nonempty local drafts, not saved cloud rows or empty drafts", async ()
   expect(drafts.map(row => row.id)).not.toContain("draft:empty");
   expect(drafts.map(row => row.id)).not.toContain("stage2-cloud");
 });
+
+it("localizes commands and privacy documentation in all eight requested languages",()=>{
+  const keys=["locale.title","nav.newDoc","nav.more","nav.library","action.privacy","project.export","text.font","tools.pan","shape.dodecahedron","priv.title","priv.1p","priv.2p","priv.3p","priv.4p","priv.5p","priv.6p"] as const;
+  for(const loc of ["he","ru","ar","zh","ja","cs","es-AR"] as const){
+    expect(isAppLocale(loc)).toBe(true);
+    for(const key of keys){
+      expect(tImpl(loc,key),loc+":"+key).not.toBe(key);
+      expect(tImpl(loc,key),loc+":"+key).not.toBe(tImpl("en",key));
+    }
+    expect(tImpl(loc,"room.participantsAria",{a:2,b:10})).toContain("10");
+  }
+});

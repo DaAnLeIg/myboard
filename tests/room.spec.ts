@@ -130,3 +130,28 @@ test("floating toolbar keeps shape selection and long press T selects typography
   await page.keyboard.insertText("Typography QA");
   await context.close();
 });
+
+test("mobile language picker stays visible, translates navigation and privacy, and persists",async({browser})=>{
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+  const page=await context.newPage();
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("html")).toHaveAttribute("lang","en");
+  await page.getByRole("button",{name:"Language",exact:true}).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+  for(const label of ["English","עברית","Русский","العربية","简体中文","日本語","Čeština","Español (Argentina)"])await expect(page.getByRole("option",{name:label,exact:true})).toBeVisible();
+  await page.getByRole("option",{name:"简体中文",exact:true}).click();
+  await expect(page.locator("html")).toHaveAttribute("lang","zh-CN");
+  await page.getByRole("button",{name:"更多：分享、隐私、保存、下载",exact:true}).click();
+  await page.getByRole("menuitem",{name:"隐私政策",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"隐私政策",exact:true})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading",{name:"隐私政策",exact:true})).toBeVisible();
+  await page.getByRole("link",{name:"← 返回画板",exact:true}).click();
+  await page.getByRole("button",{name:"语言",exact:true}).click();
+  await page.getByRole("option",{name:"עברית",exact:true}).click();
+  await expect(page.locator("html")).toHaveAttribute("dir","rtl");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("lang","he");
+  await context.close();
+});
