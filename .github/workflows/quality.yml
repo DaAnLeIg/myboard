@@ -47,3 +47,7 @@ jobs:
         env:
           PGPASSWORD: test-only-password
         run: psql -h 127.0.0.1 -U postgres -d myboard_test -v ON_ERROR_STOP=1 -f supabase/tests/room_authorization.sql
+      - name: Verify legacy schema and data retention in disposable PostgreSQL
+        env:
+          PGPASSWORD: test-only-password
+        run: psql -h 127.0.0.1 -U postgres -d myboard_test -v ON_ERROR_STOP=1 -f supabase/tests/legacy_schema_reconciliation.sql
