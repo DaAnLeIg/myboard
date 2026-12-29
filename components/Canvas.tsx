@@ -148,6 +148,27 @@ type EditableTextObject = fabric.IText | fabric.Textbox;
 
 export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const documentViewportRef = useRef<HTMLDivElement | null>(null);
+  const panDragRef = useRef<{ id:number; x:number; y:number; left:number; top:number } | null>(null);
+  const textWrapWidthsRef = useRef(new WeakMap<fabric.Textbox,number>());
+  const getVisibleTextFrame = (canvas: fabric.Canvas, x:number, y:number) => {
+    const board = boardContainerRef.current;
+    const viewport = documentViewportRef.current;
+    const width = canvas.getWidth(), height = canvas.getHeight();
+    const bounds = board?.getBoundingClientRect(), view = viewport?.getBoundingClientRect();
+    const scale = bounds && board && board.clientWidth>0 ? width / board.clientWidth : 1;
+    const ox = (bounds?.left ?? 0)+(board?.clientLeft ?? 0), oy = (bounds?.top ?? 0)+(board?.clientTop ?? 0);
+    const vLeft = bounds&&view ? Math.max(0,(view.left-ox)*scale) : 0;
+    const vRight = bounds&&view ? Math.min(width,(view.right-ox)*scale) : width;
+    const vTop = bounds&&view ? Math.max(0,(view.top-oy)*scale) : 0;
+    const vBottom = bounds&&view ? Math.min(height,(view.bottom-oy)*scale) : height;
+    const leftLimit = Math.min(width-40,Math.max(TEXT_MIN_LEFT,vLeft+12));
+    const rightLimit = Math.max(leftLimit+20,Math.min(width-TEXT_RIGHT_GUTTER,vRight-12));
+    const minWidth = Math.min(120,rightLimit-leftLimit);
+    const left = Math.max(leftLimit,Math.min(x,rightLimit-minWidth));
+    const top = Math.max(TEXT_MIN_TOP,vTop+12,Math.min(y,Math.max(vTop+12,vBottom-40)));
+    return {left,top,width:Math.max(20,Math.floor(rightLimit-left))};
+  };
   const shapePreviewSvgRef = useRef<SVGSVGElement | null>(null);
   const shapePreviewPathRef = useRef<SVGPathElement | null>(null);
   const imgCanvasElementRef = useRef<HTMLCanvasElement | null>(null);
@@ -250,6 +271,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         ta.setAttribute("autocomplete", "off");
         ta.setAttribute("autocorrect", "on");
         ta.setAttribute("spellcheck", "true");
+        ta.style.fontSize = "16px";
       }
     });
   };
@@ -658,9 +680,16 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     rec[TEXT_UI_BOUND_KEY] = true;
 
     bindITextSizeOnTextChange(t);
+    t.hiddenTextareaContainer = documentViewportRef.current?.parentElement ?? undefined;
     setTextIdleVisuals(t);
 
     t.on("editing:entered", () => {
+      if (t.originX !== "left" || t.originY !== "top") {
+        const p = t.getPositionByOrigin("left","top");
+        t.set({originX:"left",originY:"top",left:Math.max(TEXT_MIN_LEFT,p.x),top:Math.max(TEXT_MIN_TOP,p.y)});
+        t.setCoords();
+      }
+      if (t instanceof fabric.Textbox) textWrapWidthsRef.current.set(t,Math.max(20,t.width ?? 20));
       setTextEditingVisuals(t);
       applyTextLocaleToObject(t);
       bindTextKeyboardShortcuts(t);
@@ -668,7 +697,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       textCanvas?.requestRenderAll();
       recalcDocumentHeightRef.current?.();
       requestSaveRef.current?.();
-      t.hiddenTextarea?.focus();
+      t.hiddenTextarea?.focus({preventScroll:true});
     });
 
     t.on("editing:exited", () => {
@@ -725,7 +754,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     } catch {
       // ignore
     }
-    target.hiddenTextarea?.focus();
+    target.hiddenTextarea?.focus({preventScroll:true});
     if (target.isEditing) {
       setTextEditingVisuals(target);
     }
@@ -1123,6 +1152,10 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         return;
       }
 
+      if (obj.originX !== "left" || obj.originY !== "top") {
+        const p = obj.getPositionByOrigin("left","top");
+        obj.set({originX:"left",originY:"top",left:p.x,top:p.y});
+      }
       const docWidth = imgCanvas.getWidth();
       const docHeight = imgCanvas.getHeight();
       let left = typeof obj.left === "number" ? obj.left : TEXT_MIN_LEFT;
@@ -1131,7 +1164,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       top = Math.max(TEXT_MIN_TOP, top);
 
       if (obj instanceof fabric.Textbox) {
-        const maxWidth = Math.max(120, Math.floor(docWidth - left - TEXT_RIGHT_GUTTER));
+        const maxWidth = Math.max(20, Math.floor(docWidth - left - TEXT_RIGHT_GUTTER));
         const currentWidth = typeof obj.width === "number" ? obj.width : maxWidth;
         if (currentWidth > maxWidth) {
           obj.set({ width: maxWidth });
@@ -1142,7 +1175,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       const rightEdge = docWidth - TEXT_RIGHT_GUTTER;
       if (left + obj.getScaledWidth() > rightEdge) {
         if (obj instanceof fabric.Textbox) {
-          const fitWidth = Math.max(120, Math.floor(rightEdge - left));
+          const fitWidth = Math.max(20, Math.floor(rightEdge - left));
           const currentWidth = typeof obj.width === "number" ? obj.width : fitWidth;
           if (currentWidth > fitWidth) {
             obj.set({ width: fitWidth });
@@ -1329,7 +1362,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         setTextEditingVisuals(event.target);
         textCanvas.setActiveObject(event.target);
         event.target.enterEditing();
-        event.target.hiddenTextarea?.focus();
+        event.target.hiddenTextarea?.focus({preventScroll:true});
         applyTextLocaleToObject(event.target);
         bindTextKeyboardShortcuts(event.target);
         textCanvas.requestRenderAll();
@@ -1338,22 +1371,17 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
       clearTextEditingVisuals();
       const p = textCanvas.getScenePoint(event.e);
-      const leftCandidate = Math.max(TEXT_MIN_LEFT, p.x);
-      const maxWidth = Math.max(
-        120,
-        Math.floor(textCanvas.getWidth() - leftCandidate - TEXT_RIGHT_GUTTER),
-      );
+      const frame = getVisibleTextFrame(textCanvas,p.x,p.y);
       const size = textFontSizeRef.current;
       const newText = new fabric.Textbox("", {
-        left: leftCandidate,
-        top: Math.max(TEXT_MIN_TOP, p.y),
-        width: maxWidth,
+        ...frame,
+        originX:"left", originY:"top",
         fontFamily: "Arial",
         fontSize: size,
         fill: "#000000",
         editable: true,
         objectCaching: false,
-        splitByGrapheme: !textInputLocaleRef.current.rtl,
+        splitByGrapheme: false,
         direction: textInputLocaleRef.current.rtl ? "rtl" : "ltr",
         textAlign: textInputLocaleRef.current.rtl ? "right" : "left",
         backgroundColor: "rgba(255,255,255,0.25)",
@@ -1363,13 +1391,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         cursorColor: "#000000",
         selectionColor: "rgba(255, 80, 80, 0.15)",
       });
-      const smartPos = getSmartPosition(textCanvas, newText);
-      const wrappedWidth = Math.max(
-        120,
-        Math.floor(textCanvas.getWidth() - smartPos.left - TEXT_RIGHT_GUTTER),
-      );
-      newText.set({ left: smartPos.left, top: smartPos.top, width: wrappedWidth });
-      clampTextObjectToDocumentBounds(newText);
+      textWrapWidthsRef.current.set(newText,frame.width);
+      newText.initDimensions();
       setTextIdleVisuals(newText);
       bindITextSizeOnTextChange(newText);
       newText.on("editing:entered", () => {
@@ -1389,7 +1412,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       textCanvas.add(newText);
       textCanvas.setActiveObject(newText);
       newText.enterEditing();
-      newText.hiddenTextarea?.focus();
+      newText.hiddenTextarea?.focus({preventScroll:true});
       applyTextLocaleToObject(newText);
       bindTextKeyboardShortcuts(newText);
       textCanvas.requestRenderAll();
@@ -1408,22 +1431,19 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     textCanvas.on("text:changed", (event) => {
       const obj = event.target;
       if (!(obj instanceof fabric.Textbox) || !obj.isEditing || isLoadingDrawingRef.current) return;
-      const left = obj.left ?? TEXT_MIN_LEFT;
-      const oldWidth = logicalBoardWidthRef.current || textCanvas.getWidth();
-      if (oldWidth >= A4_LOGICAL_WIDTH || left + obj.getScaledWidth() < oldWidth - TEXT_RIGHT_GUTTER - 4) return;
+      const width = textWrapWidthsRef.current.get(obj) ?? Math.max(20,obj.width ?? 20);
       const ctx = textCanvas.contextContainer;
       ctx.save();
       ctx.font = `${obj.fontStyle ?? "normal"} ${obj.fontWeight ?? "normal"} ${obj.fontSize ?? 14}px ${obj.fontFamily ?? "Arial"}`;
-      const wanted = Math.ceil(Math.max(0,...(obj.text ?? "").split("\n").map(line=>ctx.measureText(line).width)) + 12);
+      const tooLong = (obj.text ?? "").split(/\s+/).some(word=>ctx.measureText(word).width>width);
       ctx.restore();
-      if (wanted <= (obj.width ?? 0)) return;
-      const scale = obj.scaleX || 1;
-      const width = Math.min(A4_LOGICAL_WIDTH,Math.ceil(left+wanted*scale+TEXT_RIGHT_GUTTER));
-      if (width <= oldWidth) return;
-      logicalBoardWidthRef.current = width;
-      obj.set({width:Math.max(120,Math.floor((width-left-TEXT_RIGHT_GUTTER)/scale))});
-      obj.initDimensions();obj.setCoords();
-      recalcDocumentHeight();queueSaveDocument();
+      if (obj.width !== width || obj.splitByGrapheme !== tooLong) {
+        obj.set({width,splitByGrapheme:tooLong});
+        obj.initDimensions();
+        obj.setCoords();
+      }
+      scheduleRecalc();
+      queueSaveDocument();
     });
 
     textCanvas.on("mouse:dblclick", (event) => {
@@ -1435,7 +1455,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       textCanvas.setActiveObject(event.target);
       event.target.enterEditing();
       event.target.selectAll();
-      event.target.hiddenTextarea?.focus();
+      event.target.hiddenTextarea?.focus({preventScroll:true});
       applyTextLocaleToObject(event.target);
       bindTextKeyboardShortcuts(event.target);
       textCanvas.requestRenderAll();
@@ -1671,8 +1691,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     }
 
     const isTextMode = activeTool === "text";
-    const textPointerEvents = isImageDeleteMode ? "none" : "auto";
-    const drawPointerEvents = isImageDeleteMode || isTextMode ? "none" : "auto";
+    const isPanMode = activeTool === "pan";
+    const textPointerEvents = isImageDeleteMode || isPanMode ? "none" : "auto";
+    const drawPointerEvents = isImageDeleteMode || isTextMode || isPanMode ? "none" : "auto";
 
     textCanvas.wrapperEl.style.pointerEvents = textPointerEvents;
     drawCanvas.wrapperEl.style.pointerEvents = drawPointerEvents;
@@ -1706,7 +1727,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       brush.color = pencilColor;
       drawCanvas.freeDrawingBrush = brush;
     }
-    drawCanvas.skipTargetFind = isShapeTool(activeTool);
+    drawCanvas.skipTargetFind = isShapeTool(activeTool) || activeTool === "pan";
     drawCanvas.defaultCursor = isShapeTool(activeTool) ? "crosshair" : "default";
     drawCanvas.isDrawingMode =
       !isImageDeleteMode && (activeTool === "pencil" || activeTool === "eraser");
@@ -1788,18 +1809,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       }
     }
 
-    const width = Math.max(120, Math.floor(canvasWidth - nextLeft - TEXT_RIGHT_GUTTER));
-
-    const newText = new fabric.Textbox("Начните печатать...", {
-      left: nextLeft,
-      top: nextTop,
-      width,
+    const newText = new fabric.Textbox("", {
+      ...getVisibleTextFrame(textCanvas,nextLeft,nextTop),
+      originX:"left", originY:"top",
       fontFamily: "Arial",
       fontSize: DEFAULT_TEXT_SIZE,
       fill: "#000000",
       editable: true,
       objectCaching: false,
-      splitByGrapheme: !textInputLocaleRef.current.rtl,
+      splitByGrapheme: false,
         direction: textInputLocaleRef.current.rtl ? "rtl" : "ltr",
         textAlign: textInputLocaleRef.current.rtl ? "right" : "left",
     });
@@ -1807,27 +1825,13 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     // Чтобы остальные участники могли открыть редактирование сразу после INSERT.
     (newText as fabric.Object & { set: (k: string, v: boolean) => void }).set(FORCE_EDIT_KEY, true);
 
-    if (!clickPoint) {
-      const smartPos = getSmartPosition(textCanvas, newText);
-      const wrappedWidth = Math.max(
-        120,
-        Math.floor(canvasWidth - smartPos.left - TEXT_RIGHT_GUTTER),
-      );
-      newText.set({ left: smartPos.left, top: smartPos.top, width: wrappedWidth });
+    if (!clickPoint && textCanvas.getObjects().length) {
+      const smartPos = getSmartPosition(textCanvas,newText);
+      newText.set(getVisibleTextFrame(textCanvas,smartPos.left,smartPos.top));
     }
-    {
-      let safeLeft = typeof newText.left === "number" ? newText.left : TEXT_MIN_LEFT;
-      let safeTop = typeof newText.top === "number" ? newText.top : TEXT_MIN_TOP;
-      safeLeft = Math.max(TEXT_MIN_LEFT, safeLeft);
-      safeTop = Math.min(
-        Math.max(TEXT_MIN_TOP, safeTop),
-        Math.max(TEXT_MIN_TOP, textCanvas.getHeight() - 40),
-      );
-      const maxWidth = Math.max(120, Math.floor(canvasWidth - safeLeft - TEXT_RIGHT_GUTTER));
-      const currentWidth = typeof newText.width === "number" ? newText.width : maxWidth;
-      newText.set({ left: safeLeft, top: safeTop, width: Math.min(currentWidth, maxWidth) });
-      newText.initDimensions();
-    }
+    textWrapWidthsRef.current.set(newText,Math.max(20,newText.width ?? 20));
+    newText.initDimensions();
+    newText.setCoords();
 
     ensureTextUiBound(newText);
     lastTextObjectRef.current = newText;
@@ -1842,7 +1846,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     } catch {
       // ignore
     }
-    newText.hiddenTextarea?.focus();
+    newText.hiddenTextarea?.focus({preventScroll:true});
   };
 
   const openFileDialog = () => {
@@ -2188,7 +2192,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   return (
     <section
       className={cn(
-        "relative h-screen overflow-hidden",
+        "fixed inset-0 h-full w-full max-w-full overflow-hidden",
         appearance.comfort ? "bg-[#eae5d6]" : appearance.inverted ? "bg-zinc-950" : "bg-gray-50",
       )}
     >
@@ -2237,6 +2241,14 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         }}
         onPencilWidthChange={(nextWidth) => {
           setPencilWidth(nextWidth);
+        }}
+        onPan={() => {
+          clearTextEditingVisuals();
+          isImageDeleteModeRef.current = false;
+          setIsImageDeleteMode(false);
+          const next = activeToolRef.current === "pan" ? "pencil" : "pan";
+          activeToolRef.current = next;
+          setActiveTool(next);
         }}
         onShape={(shape) => {
           clearTextEditingVisuals();
@@ -2287,7 +2299,10 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" onChange={onPdfSelected} className="hidden" />
       <input ref={projectInputRef} type="file" accept=".myboard,application/json" onChange={importPortableProject} className="hidden" />
       <div
-        className="h-full overflow-auto"
+        ref={documentViewportRef}
+        data-myboard-viewport
+        dir="ltr"
+        className="relative h-full w-full min-w-0 overflow-auto overscroll-contain"
         style={{ paddingTop: `${topChromePx}px` }}
       >
         <div
@@ -2347,6 +2362,29 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         </div>
       </div>
 
+      {activeTool==="pan" && !isImageDeleteMode && <div
+        data-testid="document-pan-surface"
+        aria-label="Pan document"
+        className="absolute inset-x-0 bottom-0 z-[50] touch-none cursor-grab active:cursor-grabbing"
+        style={{top:topChromePx}}
+        onPointerDown={e=>{
+          if(!e.isPrimary||e.button!==0)return;
+          const viewport=documentViewportRef.current;if(!viewport)return;
+          e.preventDefault();
+          panDragRef.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
+          e.currentTarget.setPointerCapture(e.pointerId);
+        }}
+        onPointerMove={e=>{
+          const d=panDragRef.current,viewport=documentViewportRef.current;
+          if(!d||!viewport||d.id!==e.pointerId)return;
+          e.preventDefault();
+          viewport.scrollLeft=d.left+d.x-e.clientX;
+          viewport.scrollTop=d.top+d.y-e.clientY;
+        }}
+        onPointerUp={()=>{panDragRef.current=null;}}
+        onPointerCancel={()=>{panDragRef.current=null;}}
+        onLostPointerCapture={()=>{panDragRef.current=null;}}
+      />}
     </section>
   );
 }
