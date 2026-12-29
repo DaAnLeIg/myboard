@@ -29,7 +29,6 @@ import { LanguagePicker } from "./LanguagePicker";
 import { cn } from "../utils/cn";
 import { ROOM_PARAM } from "../hooks/useCollaboration";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { Slider } from "./ui/slider";
 import { ColorPicker } from "./ui/color-picker";
 import { BOARD_OUTER_MAX_CLASS } from "../lib/boardLayout";
 import { SHAPES_2D, SHAPES_3D, shapePath, type ShapeTool } from "../utils/shapePath";
@@ -60,6 +59,7 @@ export const PENCIL_SWATCHES = [
 ] as const;
 
 export type TextSizeOption = 10 | 14 | 18;
+export type TextFontOption = "Arial" | "Verdana";
 
 /** @see innerGroupClass / toolBtn* в StudioConsole (dark / ivory / light) */
 
@@ -79,6 +79,8 @@ type StudioConsoleProps = {
   networkErrorTick?: number;
   onBackgroundNetworkError?: () => void;
   textFontSize: TextSizeOption;
+  textFontFamily: TextFontOption;
+  textColor: string;
   collabRoomId: string;
   collabParticipants: number;
   roomFull: boolean;
@@ -100,6 +102,8 @@ type StudioConsoleProps = {
   onPaletteColor: (hex: string) => void;
   onPencilWidthChange: (nextWidth: 1 | 3 | 5) => void;
   onEraser: () => void;
+  onPencil: () => void;
+  onTextFont: (font: TextFontOption) => void;
   onShape: (shape: ShapeTool) => void;
   onPan: () => void;
   onTextSize: (px: TextSizeOption) => void;
@@ -125,6 +129,8 @@ export default function StudioConsole({
   networkErrorTick = 0,
   onBackgroundNetworkError,
   textFontSize,
+  textFontFamily,
+  textColor,
   collabRoomId,
   collabParticipants,
   roomFull,
@@ -145,6 +151,8 @@ export default function StudioConsole({
   onPaletteColor,
   onPencilWidthChange,
   onEraser,
+  onPencil,
+  onTextFont,
   onShape,
   onPan,
   onTextSize,
@@ -231,8 +239,6 @@ export default function StudioConsole({
       : "bg-transparent hover:bg-zinc-100/90";
   const toolButtonActive = dark ? "bg-zinc-600" : ivory ? "bg-[#c4b8a0]" : "bg-zinc-200";
 
-  const toolIconMuted = dark ? "text-zinc-400" : ivory ? "text-stone-500" : "text-zinc-500";
-  const toolTypeClass = dark ? "text-zinc-100" : ivory ? "text-stone-900" : "text-zinc-900";
 
   const swatchSelectedRing = dark
     ? "ring-2 ring-inset ring-zinc-100 scale-110"
@@ -406,7 +412,7 @@ export default function StudioConsole({
   /** Три горизонтальные полоски слева от карандаша: сверху 1px, середина 3px, снизу 5px. */
   const pencilWidthStripeControl = (
     <div
-      className="mr-0.5 flex h-6 w-3 shrink-0 flex-col gap-px"
+      className="mr-0.5 flex h-7 w-6 shrink-0 flex-col gap-px"
       role="group"
       aria-label={t("pencil.groupWidth")}
     >
@@ -437,9 +443,10 @@ export default function StudioConsole({
           >
             <span
               className={cn(
-                "block h-px w-full max-w-[11px] rounded-full",
+                "block w-full max-w-[18px] rounded-full",
                 dark ? "bg-zinc-100" : ivory ? "bg-stone-800" : "bg-zinc-900",
               )}
+              style={{ height: w }}
               aria-hidden
             />
           </button>
@@ -527,6 +534,14 @@ export default function StudioConsole({
   const [navMorePos, setNavMorePos] = useState<{ top: number; left: number } | null>(null);
   const navMoreAnchorRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [textSettingsOpen, setTextSettingsOpen] = useState(false);
+  const textLongTimer = useRef<number | null>(null);
+  const textLongConsumed = useRef(false);
+  const clearTextLongTimer = () => {
+    if (textLongTimer.current !== null) window.clearTimeout(textLongTimer.current);
+    textLongTimer.current = null;
+  };
+  useEffect(() => () => clearTextLongTimer(), []);
   const panelDragRef = useRef<{ id: number; x: number; y: number; baseX: number; baseY: number; started: number; moved: boolean } | null>(null);
   const [toolsPanelPos, setToolsPanelPos] = useState({ x: 16, y: 70 });
   const toolsPanelRef = useRef<HTMLDivElement | null>(null);
@@ -767,255 +782,88 @@ export default function StudioConsole({
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
+  const isTextActive = activeTool === "text" && !isImageDeleteMode;
+  const styleEnabled = !isImageDeleteMode && activeTool !== "eraser" && activeTool !== "pan";
+  const activeColor = isTextActive ? textColor : pencilColor;
   const toolbarContent = (
-    <>
-      <div className={innerGroupClass}>
-        {pencilWidthStripeControl}
-        <span
-          className={cn("inline-flex h-6 w-6 shrink-0 items-center justify-center", toolIconMuted)}
-          title={t("pencil.aria")}
-          aria-hidden
-        >
-          <Pencil className="h-3.5 w-3.5" strokeWidth={ICON} />
-        </span>
+    <div className={innerGroupClass}>
+      {styleEnabled && !isTextActive && pencilWidthStripeControl}
+      {styleEnabled && isTextActive && <div role="group" aria-label={t("text.sizeGroup")} className="flex items-center gap-0.5">
+        {([10,14,18] as const).map(n=><button key={n} type="button" aria-label={t("text.allN",{n})}
+          aria-pressed={textFontSize===n} onClick={()=>onTextSize(n)}
+          className={cn(toolButtonBase,"h-6 w-5",textFontSize===n?toolButtonActive:toolButtonInactive)}>
+          <span style={{fontSize:n}}>T</span>
+        </button>)}
+      </div>}
+      {styleEnabled && <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
         <div className="grid grid-cols-3 grid-rows-2 gap-0.5" role="group" aria-label={t("pencil.colors")}>
-          {PENCIL_SWATCHES.map((sw) => {
-            const selected = isPencilActive && pencilColor === sw.color;
-            const cname = t(`color.${sw.key}`);
-            return (
-              <button
-                key={sw.key}
-                type="button"
-                onClick={() => onPaletteColor(sw.color)}
-                className={cn(
-                  "h-2 w-2 border-0 p-0 transition rounded-sm",
-                  selected ? swatchSelectedRing : "ring-0 hover:opacity-90",
-                  sw.key === "white" &&
-                    (dark
-                      ? "ring-1 ring-inset ring-zinc-500"
-                      : ivory
-                        ? "ring-1 ring-inset ring-stone-400"
-                        : "ring-1 ring-inset ring-zinc-300"),
-                )}
-                style={{ backgroundColor: sw.color }}
-                title={t("pencil.swatch", { c: cname })}
-                aria-label={t("pencil.swatch", { c: cname })}
-                aria-pressed={selected}
-              />
-            );
-          })}
+          {PENCIL_SWATCHES.map(sw=><button key={sw.key} type="button"
+            onClick={()=>onPaletteColor(sw.color)}
+            className={cn("h-2.5 w-2.5 rounded-full border-0 p-0",activeColor.toLowerCase()===sw.color?swatchSelectedRing:sw.key==="white"?"ring-1 ring-inset ring-zinc-400":"")}
+            style={{backgroundColor:sw.color}} title={t("pencil.swatch",{c:t(`color.${sw.key}`)})}
+            aria-label={t("pencil.swatch",{c:t(`color.${sw.key}`)})}
+            aria-pressed={activeColor.toLowerCase()===sw.color}/>)}
         </div>
-        <button
-          type="button"
-          onClick={onEraser}
-          className={`${toolButtonBase} h-6 w-6 ${isEraserActive ? toolButtonActive : toolButtonInactive}`}
-          title={t("eraser.aria")}
-          aria-pressed={isEraserActive}
-          aria-label={t("eraser.aria")}
-        >
-          <Eraser className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-        </button>
-      </div>
-
-      <Popover open={settingsOpen} onOpenChange={setSettingsOpen}>
         <PopoverTrigger asChild>
-          <button type="button" className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} title={t("settings.brush")} aria-label={t("settings.brush")}>
-            <Pencil className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-          </button>
+          <button type="button" aria-label={t("settings.colorLabel")} title={t("settings.colorLabel")} className="mx-0.5 h-4 w-4 shrink-0 rounded-full border border-zinc-400" style={{backgroundColor:activeColor}}/>
         </PopoverTrigger>
-        <PopoverContent
-          align="end"
-          className={cn(
-            "w-60",
-            dark && "border-zinc-600 bg-zinc-800 text-zinc-100",
-            ivory && "border-stone-300 bg-[#f4efe4] text-stone-900",
-            !dark && !ivory && "bg-white",
-          )}
-        >
-          <div className="space-y-3">
-            <div>
-              <p
-                className={cn(
-                  "mb-1 text-xs font-medium",
-                  dark ? "text-zinc-300" : ivory ? "text-stone-600" : "text-zinc-700",
-                )}
-              >
-                {t("settings.widthLabel")}
-              </p>
-              <Slider
-                value={[pencilWidth]}
-                min={1}
-                max={5}
-                step={2}
-                onValueChange={(v) => onPencilWidthChange((v[0] === 1 || v[0] === 5 ? v[0] : 3) as 1 | 3 | 5)}
-              />
-            </div>
-            <div>
-              <p
-                className={cn(
-                  "mb-1 text-xs font-medium",
-                  dark ? "text-zinc-300" : ivory ? "text-stone-600" : "text-zinc-700",
-                )}
-              >
-                {t("settings.colorLabel")}
-              </p>
-              <ColorPicker color={pencilColor} onChange={onPaletteColor} />
-            </div>
-          </div>
+        <PopoverContent side="top" className={cn("w-48",dark&&"border-zinc-600 bg-zinc-800 text-zinc-100",ivory&&"border-stone-300 bg-[#f4efe4] text-stone-900")}>
+          <ColorPicker color={activeColor} onChange={onPaletteColor}/>
         </PopoverContent>
-      </Popover>
-    </>
+      </Popover>}
+      <button type="button" onClick={onEraser} className={cn(toolButtonBase,"h-6 w-6",isEraserActive?toolButtonActive:toolButtonInactive)}
+        title={t("eraser.aria")} aria-pressed={isEraserActive} aria-label={t("eraser.aria")}>
+        <Eraser className="h-4 w-4" strokeWidth={ICON} aria-hidden/>
+      </button>
+    </div>
   );
 
+  const pencilButton = <button type="button" onClick={onPencil}
+    className={cn(toolButtonBase,"h-8 w-8",isPencilActive?toolButtonActive:toolButtonInactive)}
+    aria-label={t("pencil.aria")} aria-pressed={isPencilActive} title={t("pencil.aria")}>
+    <Pencil className="h-4 w-4" strokeWidth={ICON} aria-hidden/>
+  </button>;
+
+  const textButton = <Popover open={textSettingsOpen} onOpenChange={setTextSettingsOpen}>
+    <PopoverTrigger asChild>
+      <button type="button" className={cn(toolButtonBase,"h-8 w-8 touch-none select-none",isTextActive?toolButtonActive:toolButtonInactive)}
+        aria-label={t("text.addNew")} title={locale==="ru"?"Текст: удерживай для настроек":"Text: hold for settings"}
+        onPointerDown={e=>{
+          if(!e.isPrimary||e.button!==0)return;
+          clearTextLongTimer();textLongConsumed.current=false;
+          textLongTimer.current=window.setTimeout(()=>{textLongConsumed.current=true;setTextSettingsOpen(true);},550);
+        }}
+        onPointerUp={clearTextLongTimer} onPointerLeave={clearTextLongTimer} onPointerCancel={clearTextLongTimer}
+        onContextMenu={e=>{e.preventDefault();clearTextLongTimer();textLongConsumed.current=true;setTextSettingsOpen(true);}}
+        onClick={e=>{e.preventDefault();if(textLongConsumed.current){textLongConsumed.current=false;return;}setTextSettingsOpen(false);onAddText();}}>
+        <Type className="h-4 w-4" strokeWidth={ICON} aria-hidden/>
+      </button>
+    </PopoverTrigger>
+    <PopoverContent side="top" align="center" onOpenAutoFocus={e=>e.preventDefault()} onCloseAutoFocus={e=>e.preventDefault()}
+      className={cn("w-52",dark&&"border-zinc-600 bg-zinc-800 text-zinc-100",ivory&&"border-stone-300 bg-[#f4efe4] text-stone-900")}>
+      <div className="text-xs font-medium">{locale==="ru"?"Размер текста":"Text size"}</div>
+      <div className="my-2 flex gap-2" role="group" aria-label={t("text.sizeGroup")}>
+        {([10,14,18] as const).map(n=><button type="button" key={n} aria-label={t("text.allN",{n})} aria-pressed={textFontSize===n}
+          className={cn(toolButtonBase,"h-9 flex-1",textFontSize===n?toolButtonActive:toolButtonInactive)} onPointerDown={e=>e.preventDefault()} onClick={()=>onTextSize(n)}>
+          <span style={{fontSize:n}}>T</span><span className="ml-1 text-[10px]">{n}</span>
+        </button>)}
+      </div>
+      <div className="text-xs font-medium">{locale==="ru"?"Шрифт":"Font"}</div>
+      <div className="mt-1 flex gap-1">
+        {(["Arial","Verdana"] as const).map(font=><button key={font} type="button" aria-pressed={textFontFamily===font}
+          className={cn("flex-1 rounded-md px-2 py-2 text-xs",textFontFamily===font?toolButtonActive:toolButtonInactive)}
+          style={{fontFamily:font}} onPointerDown={e=>e.preventDefault()} onClick={()=>onTextFont(font)}>{font}</button>)}
+      </div>
+    </PopoverContent>
+  </Popover>;
+
   const mainToolsRowContent = (
-    <div
-      className={cn(
-        "inline-flex w-fit max-w-full min-w-0 flex-wrap items-center gap-1.5 px-2 py-1.5",
-        "shrink-0",
-        boardToolbarMaxClass,
-      )}
-      role="toolbar"
-      aria-label={t("header.mainToolbar")}
-    >
-      <div className={innerGroupClass}>
-        {pencilWidthStripeControl}
-        <span
-          className={cn("inline-flex h-6 w-6 shrink-0 items-center justify-center", toolIconMuted)}
-          title={t("pencil.aria")}
-          aria-hidden
-        >
-          <Pencil className="h-3.5 w-3.5" strokeWidth={ICON} />
-        </span>
-        <div
-          className="grid grid-cols-3 grid-rows-2 gap-0.5"
-          role="group"
-          aria-label={t("pencil.colors")}
-        >
-          {PENCIL_SWATCHES.map((sw) => {
-            const selected = isPencilActive && pencilColor === sw.color;
-            const cname = t(`color.${sw.key}`);
-            return (
-              <button
-                key={sw.key}
-                type="button"
-                onClick={() => onPaletteColor(sw.color)}
-                className={cn(
-                  "h-2 w-2 border-0 p-0 transition rounded-sm",
-                  selected ? swatchSelectedRing : "ring-0 hover:opacity-90",
-                  sw.key === "white" &&
-                    (dark
-                      ? "ring-1 ring-inset ring-zinc-500"
-                      : ivory
-                        ? "ring-1 ring-inset ring-stone-400"
-                        : "ring-1 ring-inset ring-zinc-300"),
-                )}
-                style={{ backgroundColor: sw.color }}
-                title={t("pencil.swatch", { c: cname })}
-                aria-label={t("pencil.swatch", { c: cname })}
-                aria-pressed={selected}
-              />
-            );
-          })}
-        </div>
-        <button
-          type="button"
-          onClick={onEraser}
-          className={`${toolButtonBase} h-6 w-6 ${
-            isEraserActive ? toolButtonActive : toolButtonInactive
-          }`}
-          title={t("eraser.aria")}
-          aria-pressed={isEraserActive}
-          aria-label={t("eraser.aria")}
-        >
-          <Eraser className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-        </button>
-      </div>
-
-      <div className={innerGroupClass} role="group" aria-label={t("text.sizeGroup")}>
-        <div className="flex h-8 min-h-8 min-w-0 items-center justify-center gap-0.5">
-          <button
-            type="button"
-            onClick={() => onTextSize(10)}
-            className={cn(
-              "flex h-6 w-6 shrink-0 items-center justify-center border-0 outline-none transition",
-              toolTypeClass,
-              textFontSize === 10 ? `rounded-md ${toolButtonActive}` : `rounded-md ${toolButtonInactive}`,
-            )}
-            title={t("text.sizeN", { n: 10 })}
-            aria-pressed={textFontSize === 10}
-            aria-label={t("text.allN", { n: 10 })}
-          >
-            <Type className="h-2.5 w-2.5 shrink-0" strokeWidth={ICON} aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={() => onTextSize(14)}
-            className={cn(
-              "flex h-6 w-6 shrink-0 items-center justify-center border-0 outline-none transition",
-              toolTypeClass,
-              textFontSize === 14 ? `rounded-md ${toolButtonActive}` : `rounded-md ${toolButtonInactive}`,
-            )}
-            title={t("text.sizeN", { n: 14 })}
-            aria-pressed={textFontSize === 14}
-            aria-label={t("text.allN", { n: 14 })}
-          >
-            <Type className="h-3 w-3 shrink-0" strokeWidth={ICON} aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={() => onTextSize(18)}
-            className={cn(
-              "flex h-6 w-6 shrink-0 items-center justify-center border-0 outline-none transition",
-              toolTypeClass,
-              textFontSize === 18 ? `rounded-md ${toolButtonActive}` : `rounded-md ${toolButtonInactive}`,
-            )}
-            title={t("text.sizeN", { n: 18 })}
-            aria-pressed={textFontSize === 18}
-            aria-label={t("text.allN", { n: 18 })}
-          >
-            <Type className="h-3.5 w-3.5 shrink-0" strokeWidth={ICON} aria-hidden />
-          </button>
-          <button
-            type="button"
-            onClick={onAddText}
-            className={cn(
-              "flex h-6 w-6 items-center justify-center border-0 p-0 outline-none transition",
-              toolTypeClass,
-              activeTool === "text" ? toolButtonActive : `rounded-md ${toolButtonInactive}`,
-              "rounded-md",
-            )}
-            title={t("text.newBlock")}
-            aria-label={t("text.addNew")}
-          >
-            <Plus className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-          </button>
-        </div>
-      </div>
-
-      <div className={innerGroupClass}>
-        <button
-          type="button"
-          onClick={onAddImage}
-          className={`${toolButtonBase} h-6 w-6 ${toolButtonInactive} rounded-md`}
-          title={t("image.add")}
-          aria-label={t("image.add")}
-        >
-          <ImageIcon className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-        </button>
-        <button
-          type="button"
-          onClick={onToggleImageDelete}
-          className={cn(
-            `${toolButtonBase} h-6 w-6 rounded-md`,
-            isImageDeleteMode ? imageDeleteActive : toolButtonInactive,
-          )}
-          title={t("image.removeMode")}
-          aria-pressed={isImageDeleteMode}
-          aria-label={t("image.removeAria")}
-        >
-          <Trash2 className="h-3.5 w-3.5" strokeWidth={ICON} aria-hidden />
-        </button>
-      </div>
+    <div className={cn("flex w-fit max-w-full min-w-0 flex-wrap items-center gap-1.5 px-2 py-1.5",boardToolbarMaxClass)}
+      role="toolbar" aria-label={t("header.mainToolbar")}>
+      {toolbarContent}{pencilButton}{textButton}
+      <button type="button" onClick={onAddImage} className={cn(toolButtonBase,"h-8 w-8",toolButtonInactive)} aria-label={t("image.add")}><ImageIcon className="h-4 w-4" strokeWidth={ICON}/></button>
+      <button type="button" onClick={onToggleImageDelete} className={cn(toolButtonBase,"h-8 w-8",isImageDeleteMode?imageDeleteActive:toolButtonInactive)} aria-pressed={isImageDeleteMode} aria-label={t("image.removeAria")}><Trash2 className="h-4 w-4" strokeWidth={ICON}/></button>
+      <button type="button" disabled={!canUndo} onClick={onUndo} className={cn(toolButtonBase,"h-8 w-8 disabled:opacity-40",toolButtonInactive)} aria-label={t("nav.undo")}><Undo2 className="h-4 w-4" strokeWidth={ICON}/></button>
     </div>
   );
 
@@ -1064,7 +912,7 @@ export default function StudioConsole({
                 return <button key={item} type="button" title={label} aria-label={label} aria-pressed={activeTool===shape}
                   onClick={()=>{onShape(shape);setGeometryMenu(null);}}
                   className={cn("flex min-h-14 min-w-0 flex-col items-center justify-center rounded-md p-1 text-[10px]",activeTool===shape?toolButtonActive:toolButtonInactive)}>
-                  <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true"><path d={d} stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                  <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true"><path d={d} stroke="currentColor" strokeWidth={key==="wave"?0.75:1.5} fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
                   <span className="max-w-full break-words text-center leading-tight">{label}</span>
                 </button>;
               })}
@@ -1098,13 +946,7 @@ export default function StudioConsole({
             aria-hidden
           />
         </button>
-        <div className="hidden sm:block">{mainToolsRowContent}</div>
-        <div className="flex max-w-full flex-wrap items-center gap-1.5 px-2 py-1.5 sm:hidden" role="toolbar" aria-label={t("mobile.tools")}>
-          {toolbarContent}
-          <button type="button" onClick={onAddText} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} aria-label={t("text.addNew")}><Type className="h-4 w-4" strokeWidth={ICON} /></button>
-          <button type="button" onClick={onAddImage} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} aria-label={t("image.add")}><ImageIcon className="h-4 w-4" strokeWidth={ICON} /></button>
-          <button type="button" disabled={!canUndo} onClick={onUndo} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive} disabled:opacity-40`} aria-label={t("nav.undo")}><Undo2 className="h-4 w-4" strokeWidth={ICON} /></button>
-        </div>
+        {mainToolsRowContent}
         {geometryTools}
       </div>
     </div>
