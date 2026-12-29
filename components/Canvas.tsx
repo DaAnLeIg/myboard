@@ -2060,8 +2060,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   };
 
   const openImportedDraft = async (name: string, snapshot: CanvasSnapshot) => {
+    // The Fabric elements exist before asynchronous local/cloud restoration finishes.
+    // Do not silently discard a selected file during that interval or overwrite a restoring board.
+    const deadline = Date.now() + 15000;
+    while (isLoadingDrawingRef.current || !imgCanvasRef.current || !textCanvasRef.current || !drawCanvasRef.current) {
+      if (Date.now() >= deadline) throw new Error("Current document is not ready for import");
+      await new Promise<void>(resolve => window.setTimeout(resolve, 50));
+    }
     const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
-    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
+    if (!img || !text || !draw) throw new Error("Current document is unavailable");
     if (!window.confirm(t("project.importConfirm"))) return;
     clearTextEditingVisuals();
     await persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true });
@@ -2075,7 +2082,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const importPortableProject = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || isLoadingDrawingRef.current) return;
+    if (!file) return;
     try {
       if (file.size > MAX_PROJECT_BYTES) throw new Error("Project exceeds 30 MB");
       const { name, snapshot } = validatePortableBoard(JSON.parse(await file.text()));
@@ -2089,7 +2096,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const onPdfSelected = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (!file || isLoadingDrawingRef.current) return;
+    if (!file) return;
     beginNetworkOp();
     try {
       await openImportedDraft(file.name.replace(/\.pdf$/i, ""), await importPdfSnapshot(file));
