@@ -90,23 +90,23 @@ function projectedSolid(tool:ShapeTool,a:XY,b:XY):string|null{
     const minX=Math.min(...projected.map(p=>p.x)),maxX=Math.max(...projected.map(p=>p.x)),minY=Math.min(...projected.map(p=>p.y)),maxY=Math.max(...projected.map(p=>p.y));
     const scale=size/Math.max(maxX-minX,maxY-minY);
     const pts=projected.map(p=>({x:center.x+(p.x-(minX+maxX)/2)*scale,y:center.y+(p.y-(minY+maxY)/2)*scale}));
-    return solidEdges(vertices).sort((u,v)=>Number(v.hidden)-Number(u.hidden)).map(e=>e.hidden?dashedPath([pts[e.a],pts[e.b]]):pointsPath([pts[e.a],pts[e.b]])).filter(Boolean).join(" ");
+    return solidEdges(vertices).sort((u,v)=>Number(v.hidden)-Number(u.hidden)).map(e=>e.hidden?dashedPath([pts[e.a],pts[e.b]],Math.min(5,size/16),Math.min(4,size/20)):pointsPath([pts[e.a],pts[e.b]])).filter(Boolean).join(" ");
   }
   const r=size/2;
   const project=(p:V):XY=>({x:center.x+r*dot(p,right),y:center.y-r*dot(p,up)});
   const circle=(cx:number,cy:number,rx:number,ry:number)=>`M ${cx-rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx+rx} ${cy} A ${rx} ${ry} 0 1 0 ${cx-rx} ${cy}`;
   // Split sampled curves at exact front/back crossings by interpolating the zero.
   function splitCurve(fn:(t:number)=>V,visibility:(p:V)=>number):string{
-    const result:string[]=[]; let prev=fn(0),state=visibility(prev)>=0,run=[project(prev)];
+    const result:string[]=[]; const first=fn(0); let state=visibility(first)>=0,run=[project(first)];
     for(let i=1;i<=128;i++){
       const t=i*2*Math.PI/128,p=fn(t),next=visibility(p)>=0;
       if(next!==state){
         let lo=(i-1)*2*Math.PI/128,hi=t;
         for(let j=0;j<24;j++){const m=(lo+hi)/2;if((visibility(fn(m))>=0)===state)lo=m;else hi=m;}
         const at=project(fn((lo+hi)/2));run.push(at);
-        result.push(state?pointsPath(run):dashedPath(run));run=[at];state=next;
+        result.push(state?pointsPath(run):dashedPath(run,Math.min(5,size/16),Math.min(4,size/20)));run=[at];state=next;
       }
-      run.push(project(p));prev=p;
+      run.push(project(p));
     }
     result.push(state?pointsPath(run):dashedPath(run));return result.filter(Boolean).join(" ");
   }
@@ -119,7 +119,7 @@ function projectedSolid(tool:ShapeTool,a:XY,b:XY):string|null{
     const base=(t:number):V=>[rr*Math.cos(t),-h,rr*Math.sin(t)];
     const radial=(p:V)=>p[0]*view[0]+p[2]*view[2];
     const angle=Math.atan2(view[2],view[0]);
-    const tangent=tool==="cone"?Math.acos(Math.min(1,rr*view[1]/(2*h*Math.hypot(view[0],view[2])))):Math.PI/2;
+    const tangent=tool==="cone"?Math.acos(Math.max(-1,-rr*view[1]/(2*h*Math.hypot(view[0],view[2])))):Math.PI/2;
     const edges=[angle+tangent,angle-tangent].map(t=>pointsPath([project(base(t)),project(tool==="cone"?[0,h,0]:[rr*Math.cos(t),h,rr*Math.sin(t)])]));
     const lower=splitCurve(base,p=>tool==="cone"?radial(p)+rr*rr*view[1]/(2*h):radial(p));
     const upper=tool==="cylinder"?pointsPath(Array.from({length:129},(_,i)=>project([rr*Math.cos(i*2*Math.PI/128),h,rr*Math.sin(i*2*Math.PI/128)]))):"";
