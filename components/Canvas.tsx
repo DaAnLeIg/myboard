@@ -57,6 +57,7 @@ import StudioConsole, {
   STUDIO_CONSOLE_MOBILE_HEADER_PX,
   type BoardExportFormat,
   type TextSizeOption,
+  type TextFontOption,
   type Tool,
 } from "./StudioConsole";
 import {
@@ -192,6 +193,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const pencilColorRef = useRef<string>(DEFAULT_PENCIL_COLOR);
   const pencilWidthRef = useRef(3);
   const textFontSizeRef = useRef<TextSizeOption>(DEFAULT_TEXT_SIZE);
+  const textFontFamilyRef = useRef<TextFontOption>("Arial");
+  const textColorRef = useRef("#000000");
   const bindITextSizeOnTextChangeRef = useRef<(t: EditableTextObject) => void | null>(null);
   const pendingImageStorageDeletesRef = useRef<Set<string>>(new Set());
   const networkOpDepthRef = useRef(0);
@@ -206,6 +209,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const [pencilColor, setPencilColor] = useState<string>(DEFAULT_PENCIL_COLOR);
   const [pencilWidth, setPencilWidth] = useState<1 | 3 | 5>(DEFAULT_PENCIL_WIDTH);
   const [textFontSize, setTextFontSize] = useState<TextSizeOption>(DEFAULT_TEXT_SIZE);
+  const [textFontFamily,setTextFontFamily] = useState<TextFontOption>("Arial");
+  const [textColor,setTextColor] = useState("#000000");
   const [isImageDeleteMode, setIsImageDeleteMode] = useState(false);
   const [canvasHeight, setCanvasHeight] = useState(600);
   const [canvasDisplayWidth, setCanvasDisplayWidth] = useState<number | null>(null);
@@ -603,7 +608,6 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     const fill = (typeof text.fill === "string" && text.fill ? text.fill : "#000000") as string;
     /** Без `fontSize`: размеры остаются по символам (`styles` / ref на объекте), иначе затирается микст-набор. */
     text.set({
-      fontFamily: "Arial",
       fill,
       backgroundColor: "rgba(255,255,255,0.25)",
       padding: TEXT_HORIZONTAL_PADDING,
@@ -623,7 +627,6 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const setTextIdleVisuals = (text: EditableTextObject) => {
     const fill = (typeof text.fill === "string" && text.fill ? text.fill : "#000000") as string;
     text.set({
-      fontFamily: "Arial",
       fill,
       backgroundColor: "rgba(255,255,255,0.25)",
       padding: TEXT_HORIZONTAL_PADDING,
@@ -785,7 +788,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       return;
     }
 
-    const t = autoEnterTextEditing();
+    const active = textCanvas.getActiveObject();
+    const t = active instanceof fabric.IText && active.isEditing ? active : null;
     if (!t) {
       return;
     }
@@ -801,10 +805,39 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     if (t.isEditing) {
       setTextEditingVisuals(t);
     }
+    t.setCoords();
+    textCanvas.fire("object:modified",{target:t});
     void persistFabricObject("text", t);
     textCanvas.requestRenderAll();
     recalcDocumentHeightRef.current?.();
     requestSaveRef.current?.();
+  };
+
+  const handleTextFontChange = (font:TextFontOption) => {
+    textFontFamilyRef.current=font;setTextFontFamily(font);
+    const c=textCanvasRef.current, active=c?.getActiveObject();
+    if(!(active instanceof fabric.IText)||!active.isEditing)return;
+    active.set({fontFamily:font});
+    // Keep the original per-character sizes and colors while replacing the family.
+    for(const row of Object.values(active.styles ?? {})) for(const style of Object.values(row)) delete style.fontFamily;
+    active.initDimensions();active.setCoords();
+    c?.fire("object:modified",{target:active});c?.requestRenderAll();
+    recalcDocumentHeightRef.current?.();requestSaveRef.current?.();
+  };
+  const handlePaletteColor = (hex:string) => {
+    if(activeToolRef.current==="text"){
+      textColorRef.current=hex;setTextColor(hex);
+      const c=textCanvasRef.current, active=c?.getActiveObject();
+      if(active instanceof fabric.IText&&active.isEditing){
+        active.set({fill:hex,cursorColor:hex});
+        for(const row of Object.values(active.styles ?? {})) for(const style of Object.values(row)) delete style.fill;
+        active.set("dirty",true);
+        c?.fire("object:modified",{target:active});c?.requestRenderAll();
+        requestSaveRef.current?.();
+      }
+    }else if(activeToolRef.current==="pencil"||isShapeTool(activeToolRef.current)){
+      pencilColorRef.current=hex;setPencilColor(hex);
+    }
   };
 
   const clearTextEditingVisuals = () => {
@@ -1376,9 +1409,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       const newText = new fabric.Textbox("", {
         ...frame,
         originX:"left", originY:"top",
-        fontFamily: "Arial",
+        fontFamily: textFontFamilyRef.current,
         fontSize: size,
-        fill: "#000000",
+        fill: textColorRef.current,
         editable: true,
         objectCaching: false,
         splitByGrapheme: false,
@@ -1749,9 +1782,6 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       return;
     }
 
-    // '+' (новый текстовый блок): сбрасываем "текущий размер" к дефолту 14.
-    setTextFontSize(DEFAULT_TEXT_SIZE);
-    textFontSizeRef.current = DEFAULT_TEXT_SIZE;
 
     textCanvas.wrapperEl.style.pointerEvents = "auto";
     textCanvas.upperCanvasEl.style.pointerEvents = "auto";
@@ -1812,9 +1842,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     const newText = new fabric.Textbox("", {
       ...getVisibleTextFrame(textCanvas,nextLeft,nextTop),
       originX:"left", originY:"top",
-      fontFamily: "Arial",
-      fontSize: DEFAULT_TEXT_SIZE,
-      fill: "#000000",
+      fontFamily: textFontFamilyRef.current,
+      fontSize: textFontSizeRef.current,
+      fill: textColorRef.current,
       editable: true,
       objectCaching: false,
       splitByGrapheme: false,
@@ -2207,6 +2237,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         networkErrorTick={networkErrorTick}
         onBackgroundNetworkError={bumpNetworkError}
         textFontSize={textFontSize}
+        textFontFamily={textFontFamily}
+        textColor={textColor}
+        onTextFont={handleTextFontChange}
         collabRoomId={collabRoomId}
         collabParticipants={collabParticipants}
         roomFull={roomFull}
@@ -2230,16 +2263,14 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           );
         }}
         onNewDocument={handleNewDocument}
-        onPaletteColor={(hex) => {
+        onPaletteColor={handlePaletteColor}
+        onPencil={()=>{
           clearTextEditingVisuals();
-          setPencilColor(hex);
-          pencilColorRef.current = hex;
-          isImageDeleteModeRef.current = false;
-          setIsImageDeleteMode(false);
-          activeToolRef.current = "pencil";
-          setActiveTool("pencil");
+          isImageDeleteModeRef.current=false;setIsImageDeleteMode(false);
+          activeToolRef.current="pencil";setActiveTool("pencil");
         }}
         onPencilWidthChange={(nextWidth) => {
+          pencilWidthRef.current=nextWidth;
           setPencilWidth(nextWidth);
         }}
         onPan={() => {
@@ -2254,6 +2285,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           clearTextEditingVisuals();
           isImageDeleteModeRef.current = false;
           setIsImageDeleteMode(false);
+          if(shape==="wave"){pencilWidthRef.current=1;setPencilWidth(1);}
           activeToolRef.current = shape;
           setActiveTool(shape);
         }}
