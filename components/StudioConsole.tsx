@@ -31,7 +31,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { Slider } from "./ui/slider";
 import { ColorPicker } from "./ui/color-picker";
 import { BOARD_OUTER_MAX_CLASS } from "../lib/boardLayout";
-import type { ShapeTool } from "../utils/shapePath";
+import { SHAPES_2D, SHAPES_3D, shapePath, type ShapeTool } from "../utils/shapePath";
 import type { BoardChrome } from "../lib/boardTheme";
 
 const ICON = 1.75 as const;
@@ -156,7 +156,7 @@ export default function StudioConsole({
   onNewDocument,
 }: StudioConsoleProps) {
   const path = usePathname();
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const { isOpen: libraryOpen, open: openLibrary } = useLibraryModal();
   const isHome = path === "/";
   const isLibrary = libraryOpen;
@@ -1016,6 +1016,56 @@ export default function StudioConsole({
     </div>
   );
 
+  const [polygonSides, setPolygonSides] = useState(5);
+  const [prismSides, setPrismSides] = useState(3);
+  const [geometryMenu, setGeometryMenu] = useState<"2d" | "3d" | null>(null);
+  const shapeLabels: Record<string, [string, string]> = {
+    line:["Прямая","Line"],arrow:["Стрелка","Arrow"],circle:["Круг","Circle"],oval:["Овал","Ellipse"],
+    rectangle:["Прямоугольник","Rectangle"],triangle:["Треугольник","Triangle"],polygon:["Многоугольник","Polygon"],
+    curve:["Кривая","Curve"],wave:["Волнистая","Wave"],dashed:["Пунктир","Dashed"],
+    sphere:["Шар","Sphere"],cube:["Куб","Cube"],cuboid:["Параллелепипед","Cuboid"],cone:["Конус","Cone"],
+    cylinder:["Цилиндр","Cylinder"],prism:["Призма","Prism"],pyramid:["Пирамида","Pyramid"],
+    tetrahedron:["Тетраэдр","Tetrahedron"],octahedron:["Октаэдр","Octahedron"],decahedron:["Декаэдр","Decahedron"],
+    dodecahedron:["Додекаэдр","Dodecahedron"],icosahedron:["Икосаэдр","Icosahedron"],
+  };
+  const geometryTools = (
+    <div className={cn(innerGroupClass, "shrink-0")}>
+      {(["2d","3d"] as const).map(kind => (
+        <Popover key={kind} open={geometryMenu === kind} onOpenChange={open=>setGeometryMenu(open?kind:null)}>
+          <PopoverTrigger asChild>
+            <button type="button" aria-label={kind==="2d"?(locale==="ru"?"Плоские фигуры":"2D shapes"):(locale==="ru"?"Объёмные фигуры":"3D shapes")}
+              className={cn(toolButtonBase,"h-8 w-8 rounded-md text-xs font-semibold",geometryMenu===kind?toolButtonActive:toolButtonInactive)}>
+              {kind==="2d"?"△":"3D"}
+            </button>
+          </PopoverTrigger>
+          <PopoverContent align="end" className={cn("z-[100] max-h-[65dvh] w-[min(320px,calc(100vw-24px))] overflow-y-auto p-2",
+            dark && "border-zinc-600 bg-zinc-800 text-zinc-100", ivory && "border-stone-300 bg-[#f4efe4] text-stone-900")}>
+            <label className="mb-2 flex items-center justify-between gap-2 text-xs">
+              {locale==="ru"?"Число сторон":"Number of sides"}
+              <select className="rounded border bg-transparent px-2 py-1" value={kind==="2d"?polygonSides:prismSides}
+                onChange={e=>kind==="2d"?setPolygonSides(Number(e.target.value)):setPrismSides(Number(e.target.value))}>
+                {Array.from({length:10},(_,i)=>i+3).map(n=><option key={n} value={n} className="text-black">{n}</option>)}
+              </select>
+            </label>
+            <div className="grid grid-cols-3 gap-1">
+              {(kind==="2d"?SHAPES_2D:SHAPES_3D).map(item=>{
+                const key=item.split(":")[0];
+                const shape:ShapeTool=key==="polygon"?`polygon:${polygonSides}`:key==="prism"?`prism:${prismSides}`:item;
+                const label=shapeLabels[key][locale==="ru"?0:1];
+                const d=shapePath(shape,{x:12,y:12},{x:52,y:52})??"";
+                return <button key={item} type="button" title={label} aria-label={label} aria-pressed={activeTool===shape}
+                  onClick={()=>{onShape(shape);setGeometryMenu(null);}}
+                  className={cn("flex min-h-14 min-w-0 flex-col items-center justify-center rounded-md p-1 text-[10px]",activeTool===shape?toolButtonActive:toolButtonInactive)}>
+                  <svg viewBox="0 0 64 64" className="h-9 w-9" aria-hidden="true"><path d={d} stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" strokeLinejoin="round"/></svg>
+                  <span className="max-w-full break-words text-center leading-tight">{label}</span>
+                </button>;
+              })}
+            </div>
+          </PopoverContent>
+        </Popover>
+      ))}
+    </div>
+  );
   const floatingMainTools = (
     <div
       ref={toolsPanelRef}
@@ -1025,7 +1075,7 @@ export default function StudioConsole({
       <div className={toolsFloatShellClass}>
         <button
           type="button"
-          className={toolsFloatHandleClass}
+          className={cn(toolsFloatHandleClass,"touch-none")}
           onPointerDown={onToolsPanelHandlePointerDown}
           onPointerMove={onToolsPanelHandlePointerMove}
           onPointerUp={onToolsPanelHandlePointerEnd}
@@ -1047,6 +1097,7 @@ export default function StudioConsole({
           <button type="button" onClick={onAddImage} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} aria-label={t("image.add")}><ImageIcon className="h-4 w-4" strokeWidth={ICON} /></button>
           <button type="button" disabled={!canUndo} onClick={onUndo} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive} disabled:opacity-40`} aria-label={t("nav.undo")}><Undo2 className="h-4 w-4" strokeWidth={ICON} /></button>
         </div>
+        {geometryTools}
       </div>
     </div>
   );
@@ -1062,10 +1113,10 @@ export default function StudioConsole({
           )}
         >
           <div
-            className={cn("flex w-full min-w-0 flex-col gap-1.5", boardContentWidthClass)}
+            className="flex w-full min-w-0 flex-col gap-1.5"
           >
         <div className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-1.5">
-        <div className="flex min-w-0 flex-wrap items-center justify-start gap-1.5">
+        <div className="flex min-w-0 flex-nowrap items-center justify-start gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <Link
             href="/"
             className={cn(myBoardChipClass(), "min-h-9 shrink-0 px-2 text-xs")}
@@ -1097,7 +1148,7 @@ export default function StudioConsole({
             {t("nav.myBoard")}
           </Link>
           <LanguagePicker
-            className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+            className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
             labelAria={t("locale.title")}
             labelTitle={t("locale.title")}
             dark={dark}
@@ -1108,7 +1159,7 @@ export default function StudioConsole({
             onClick={() => {
               void onNewDocument?.();
             }}
-            className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+            className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
             title={t("nav.newDoc")}
             aria-label={t("nav.newDoc")}
           >
@@ -1117,7 +1168,7 @@ export default function StudioConsole({
           <button
             type="button"
             onClick={(e) => toggleNavMore(e.currentTarget)}
-            className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+            className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
             title={t("nav.more")}
             aria-label={t("nav.more")}
             aria-expanded={navMoreOpen}
@@ -1128,7 +1179,7 @@ export default function StudioConsole({
           <button
             type="button"
             onClick={openLibrary}
-            className={`${navLinkClass(isLibrary)} h-9 w-9 gap-0 p-0 shadow-md`}
+            className={`${navLinkClass(isLibrary)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
             title={t("nav.library")}
             aria-label={t("nav.library")}
           >
@@ -1173,7 +1224,7 @@ export default function StudioConsole({
             )}
           >
           <div className="grid w-full min-w-0 grid-cols-[1fr_auto] items-center gap-2">
-            <div className="flex min-w-0 max-w-full flex-wrap items-center justify-start gap-1.5">
+            <div className="flex min-w-0 max-w-full flex-nowrap items-center justify-start gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               <Link
                 href="/"
                 className={cn(
@@ -1208,7 +1259,7 @@ export default function StudioConsole({
                 {t("nav.myBoard")}
               </Link>
               <LanguagePicker
-                className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+                className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
                 labelAria={t("locale.title")}
                 labelTitle={t("locale.title")}
                 dark={dark}
@@ -1219,7 +1270,7 @@ export default function StudioConsole({
                 onClick={() => {
                   void onNewDocument?.();
                 }}
-                className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+                className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
                 title={t("nav.newDoc")}
                 aria-label={t("nav.newDoc")}
               >
@@ -1228,7 +1279,7 @@ export default function StudioConsole({
               <button
                 type="button"
                 onClick={(e) => toggleNavMore(e.currentTarget)}
-                className={`${navLinkClass(false)} h-9 w-9 gap-0 p-0 shadow-md`}
+                className={`${navLinkClass(false)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
                 title={t("nav.more")}
                 aria-label={t("nav.more")}
                 aria-expanded={navMoreOpen}
@@ -1239,7 +1290,7 @@ export default function StudioConsole({
               <button
                 type="button"
                 onClick={openLibrary}
-                className={`${navLinkClass(isLibrary)} h-9 w-9 gap-0 p-0 shadow-md`}
+                className={`${navLinkClass(isLibrary)} h-9 w-9 shrink-0 gap-0 p-0 shadow-md`}
                 title={t("nav.library")}
                 aria-label={t("nav.library")}
                 aria-pressed={isLibrary}
@@ -1301,12 +1352,7 @@ export default function StudioConsole({
               <span>{t("action.privacy")}</span>
             </Link>
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
-            {(["line", "rectangle", "circle", "arrow"] as const).map(shape => (
-              <button key={shape} type="button" role="menuitem" className={navMoreRow}
-                onClick={() => { closeNavMore(); onShape(shape); }}>
-                <span>{activeTool === shape ? "✓ " : ""}{t(`shape.${shape}`)}</span>
-              </button>
-            ))}
+
 
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
