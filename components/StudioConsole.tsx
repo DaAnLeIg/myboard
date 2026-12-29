@@ -21,6 +21,7 @@ import {
   Undo2,
   X,
   GripHorizontal,
+  Move,
 } from "lucide-react";
 import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
@@ -47,7 +48,7 @@ export const STUDIO_CONSOLE_MOBILE_HEADER_PX = 64;
 /** @deprecated Используйте STUDIO_CONSOLE_HEIGHT_PX */
 export const TOOLBAR_HEIGHT_PX = STUDIO_CONSOLE_HEIGHT_PX;
 
-export type Tool = "pencil" | "eraser" | "text" | ShapeTool;
+export type Tool = "pencil" | "eraser" | "text" | "pan" | ShapeTool;
 
 export const PENCIL_SWATCHES = [
   { key: "black", color: "#000000" },
@@ -100,6 +101,7 @@ type StudioConsoleProps = {
   onPencilWidthChange: (nextWidth: 1 | 3 | 5) => void;
   onEraser: () => void;
   onShape: (shape: ShapeTool) => void;
+  onPan: () => void;
   onTextSize: (px: TextSizeOption) => void;
   onAddText: () => void;
   onAddImage: () => void;
@@ -144,6 +146,7 @@ export default function StudioConsole({
   onPencilWidthChange,
   onEraser,
   onShape,
+  onPan,
   onTextSize,
   onAddText,
   onAddImage,
@@ -1029,7 +1032,12 @@ export default function StudioConsole({
     dodecahedron:["Додекаэдр","Dodecahedron"],icosahedron:["Икосаэдр","Icosahedron"],
   };
   const geometryTools = (
-    <div className={cn(innerGroupClass, "shrink-0")}>
+    <div className={cn(innerGroupClass, "shrink-0 self-start")}>
+      <button type="button" onClick={onPan} aria-pressed={activeTool==="pan"}
+        aria-label={locale==="ru"?"Перемещение документа":"Pan document"} title={locale==="ru"?"Перемещение документа":"Pan document"}
+        className={cn(toolButtonBase,"h-8 w-8 rounded-md",activeTool==="pan"?toolButtonActive:toolButtonInactive)}>
+        <Move className="h-4 w-4" strokeWidth={ICON} aria-hidden />
+      </button>
       {(["2d","3d"] as const).map(kind => (
         <Popover key={kind} open={geometryMenu === kind} onOpenChange={open=>setGeometryMenu(open?kind:null)}>
           <PopoverTrigger asChild>
