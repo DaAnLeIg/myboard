@@ -12,7 +12,6 @@ import {
   Image as ImageIcon,
   List,
   Loader2,
-  Menu,
   Pencil,
   Plus,
   Save,
@@ -200,16 +199,6 @@ export default function StudioConsole({
         : "border-zinc-200/80 bg-zinc-50/50",
   );
 
-  /** Палитра/иконки в моб. FAB: прежняя капсула. */
-  const consoleToolsClusterClass = cn(
-    "inline-flex w-fit max-w-full min-w-0 flex-wrap items-center gap-1.5 rounded-2xl border px-2 py-1.5",
-    "shadow-lg ring-1",
-    dark
-      ? "border-zinc-500/80 bg-zinc-800/95 shadow-zinc-950/40 ring-white/10"
-      : ivory
-        ? "border-stone-400/80 bg-[#f0ece1]/95 shadow-stone-900/20 ring-stone-500/25"
-        : "border-zinc-200/90 bg-white/95 shadow-zinc-900/10 ring-zinc-300/80",
-  );
   /** Оболочка переносимой панели (с ручкой сверху). */
   const toolsFloatShellClass = cn(
     "flex w-max min-w-0 max-w-full flex-col overflow-hidden p-0",
@@ -534,102 +523,68 @@ export default function StudioConsole({
   const [navMoreOpen, setNavMoreOpen] = useState(false);
   const [navMorePos, setNavMorePos] = useState<{ top: number; left: number } | null>(null);
   const navMoreAnchorRef = useRef<HTMLElement | null>(null);
-  const [mobileFabOpen, setMobileFabOpen] = useState(false);
-  const [mobileFabPinned, setMobileFabPinned] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [mobileDockPos, setMobileDockPos] = useState({ x: 16, y: 16 });
-  const fabLongPressTimerRef = useRef<number | null>(null);
-  const fabLongPressTriggeredRef = useRef(false);
-  const panelLongPressTimerRef = useRef<number | null>(null);
-  const dragTimerRef = useRef<number | null>(null);
-  const dragActiveRef = useRef(false);
-  const dragPointerIdRef = useRef<number | null>(null);
-  const dragStartRef = useRef({ x: 0, y: 0, baseX: 16, baseY: 16 });
+  const panelDragRef = useRef<{ id: number; x: number; y: number; baseX: number; baseY: number; started: number; moved: boolean } | null>(null);
   const [toolsPanelPos, setToolsPanelPos] = useState({ x: 16, y: 70 });
   const toolsPanelRef = useRef<HTMLDivElement | null>(null);
 
+  const clampPanel = useCallback((p: { x: number; y: number }) => {
+    const el = toolsPanelRef.current;
+    const dw = el?.offsetWidth ?? 320;
+    const dh = el?.offsetHeight ?? 72;
+    return {
+      x: Math.max(8, Math.min(window.innerWidth - dw - 8, p.x)),
+      y: Math.max(8, Math.min(window.innerHeight - dh - 8, p.y)),
+    };
+  }, []);
+
   useLayoutEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
+    let p = { x: window.innerWidth - 428, y: STUDIO_CONSOLE_HEIGHT_PX + 8 };
+    if (window.innerWidth < 640) p = { x: 8, y: window.innerHeight - (toolsPanelRef.current?.offsetHeight ?? 96) - 16 };
     try {
-      const raw = localStorage.getItem(FLOATING_TOOLS_POS_KEY);
-      if (raw) {
-        const p = JSON.parse(raw) as { x?: unknown; y?: unknown };
-        if (
-          typeof p.x === "number" &&
-          typeof p.y === "number" &&
-          !Number.isNaN(p.x) &&
-          !Number.isNaN(p.y)
-        ) {
-          setToolsPanelPos({ x: p.x, y: p.y });
-          return;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    setToolsPanelPos({
-      x: Math.max(8, window.innerWidth - 8 - 420),
-      y: STUDIO_CONSOLE_HEIGHT_PX + 8,
-    });
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") {
-      return;
-    }
-    const onResize = () => {
-      setToolsPanelPos((p) => {
-        const el = toolsPanelRef.current;
-        const dw = el?.offsetWidth ?? 360;
-        const dh = el?.offsetHeight ?? 72;
-        return {
-          x: Math.max(8, Math.min(window.innerWidth - dw - 8, p.x)),
-          y: Math.max(8, Math.min(window.innerHeight - dh - 8, p.y)),
-        };
-      });
-    };
+      const saved = JSON.parse(localStorage.getItem(FLOATING_TOOLS_POS_KEY) ?? "null");
+      if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) p = saved;
+    } catch { /* storage unavailable */ }
+    setToolsPanelPos(clampPanel(p));
+    const onResize = () => setToolsPanelPos(clampPanel);
     window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, []);
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    if (toolsPanelRef.current) observer?.observe(toolsPanelRef.current);
+    return () => { window.removeEventListener("resize", onResize); observer?.disconnect(); };
+  }, [clampPanel]);
 
-  const onToolsPanelHandlePointerDown = (e: React.PointerEvent) => {
+  const onToolsPanelHandlePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0 || !e.isPrimary) return;
     e.preventDefault();
-    if (e.button !== 0) {
+    e.stopPropagation();
+    panelDragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY,
+      baseX: toolsPanelPos.x, baseY: toolsPanelPos.y, started: performance.now(), moved: false };
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const onToolsPanelHandlePointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = panelDragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.moved && e.pointerType !== "mouse" && performance.now() - d.started < 450) {
+      if (Math.hypot(dx, dy) > 10) panelDragRef.current = null;
       return;
     }
-    const origX = toolsPanelPos.x;
-    const origY = toolsPanelPos.y;
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const onMove = (ev: PointerEvent) => {
-      const el = toolsPanelRef.current;
-      const dw = el?.offsetWidth ?? 360;
-      const dh = el?.offsetHeight ?? 72;
-      setToolsPanelPos({
-        x: Math.max(8, Math.min(window.innerWidth - dw - 8, origX + (ev.clientX - startX))),
-        y: Math.max(8, Math.min(window.innerHeight - dh - 8, origY + (ev.clientY - startY))),
-      });
-    };
-    const onUp = () => {
-      document.removeEventListener("pointermove", onMove);
-      document.removeEventListener("pointerup", onUp);
-      document.removeEventListener("pointercancel", onUp);
-      const r = toolsPanelRef.current?.getBoundingClientRect();
-      if (r) {
-        const p = { x: r.left, y: r.top };
-        setToolsPanelPos(p);
-        try {
-          localStorage.setItem(FLOATING_TOOLS_POS_KEY, JSON.stringify(p));
-        } catch {
-          // ignore
-        }
-      }
-    };
-    document.addEventListener("pointermove", onMove, { passive: true });
-    document.addEventListener("pointerup", onUp);
-    document.addEventListener("pointercancel", onUp);
+    d.moved = true;
+    setToolsPanelPos(clampPanel({ x: d.baseX + dx, y: d.baseY + dy }));
+  };
+
+  const onToolsPanelHandlePointerEnd = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const d = panelDragRef.current;
+    if (!d || d.id !== e.pointerId) return;
+    panelDragRef.current = null;
+    if (d.moved) {
+      const p = clampPanel(e.type === "pointerup"
+        ? { x: d.baseX + e.clientX - d.x, y: d.baseY + e.clientY - d.y }
+        : toolsPanelPos);
+      setToolsPanelPos(p);
+      try { localStorage.setItem(FLOATING_TOOLS_POS_KEY, JSON.stringify(p)); } catch { /* storage unavailable */ }
+    }
   };
 
   useEffect(() => {
@@ -652,78 +607,6 @@ export default function StudioConsole({
 
   const flashRefreshError = () => {
     onBackgroundNetworkError?.();
-  };
-
-  const clearFabLongPressTimer = () => {
-    if (fabLongPressTimerRef.current != null) {
-      window.clearTimeout(fabLongPressTimerRef.current);
-      fabLongPressTimerRef.current = null;
-    }
-  };
-
-  const clearPanelLongPressTimer = () => {
-    if (panelLongPressTimerRef.current != null) {
-      window.clearTimeout(panelLongPressTimerRef.current);
-      panelLongPressTimerRef.current = null;
-    }
-  };
-
-  const clearDragTimer = () => {
-    if (dragTimerRef.current != null) {
-      window.clearTimeout(dragTimerRef.current);
-      dragTimerRef.current = null;
-    }
-  };
-
-  const startDragHold = (ev: React.PointerEvent<HTMLElement>) => {
-    clearDragTimer();
-    dragPointerIdRef.current = ev.pointerId;
-    dragStartRef.current = {
-      x: ev.clientX,
-      y: ev.clientY,
-      baseX: mobileDockPos.x,
-      baseY: mobileDockPos.y,
-    };
-    dragActiveRef.current = false;
-    dragTimerRef.current = window.setTimeout(() => {
-      dragActiveRef.current = true;
-    }, 350);
-  };
-
-  const moveDragHold = (ev: React.PointerEvent<HTMLElement>) => {
-    if (!dragActiveRef.current || dragPointerIdRef.current !== ev.pointerId) {
-      return;
-    }
-    const dx = dragStartRef.current.x - ev.clientX;
-    const dy = dragStartRef.current.y - ev.clientY;
-    setMobileDockPos({
-      x: Math.max(8, Math.min(window.innerWidth - 72, dragStartRef.current.baseX + dx)),
-      y: Math.max(8, Math.min(window.innerHeight - 72, dragStartRef.current.baseY + dy)),
-    });
-  };
-
-  const endDragHold = () => {
-    clearDragTimer();
-    dragActiveRef.current = false;
-    dragPointerIdRef.current = null;
-  };
-
-  const startFabLongPress = () => {
-    clearFabLongPressTimer();
-    fabLongPressTriggeredRef.current = false;
-    fabLongPressTimerRef.current = window.setTimeout(() => {
-      fabLongPressTriggeredRef.current = true;
-      setMobileFabPinned(true);
-      setMobileFabOpen(true);
-    }, 550);
-  };
-
-  const toggleFab = () => {
-    if (fabLongPressTriggeredRef.current) {
-      fabLongPressTriggeredRef.current = false;
-      return;
-    }
-    setMobileFabOpen((prev) => !prev);
   };
 
   const NAV_MORE_MENU_W = 232;
@@ -803,14 +686,6 @@ export default function StudioConsole({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [navMoreOpen, closeNavMore]);
-
-  useEffect(() => {
-    return () => {
-      clearFabLongPressTimer();
-      clearPanelLongPressTimer();
-      clearDragTimer();
-    };
-  }, []);
 
   useEffect(() => {
     if (!sharePanelOpen) {
@@ -1144,7 +1019,7 @@ export default function StudioConsole({
   const floatingMainTools = (
     <div
       ref={toolsPanelRef}
-      className="fixed z-[85] hidden touch-manipulation will-change-transform sm:block"
+      className="fixed z-[85] max-w-[calc(100vw-16px)] touch-manipulation will-change-transform"
       style={{ left: toolsPanelPos.x, top: toolsPanelPos.y }}
     >
       <div className={toolsFloatShellClass}>
@@ -1152,6 +1027,10 @@ export default function StudioConsole({
           type="button"
           className={toolsFloatHandleClass}
           onPointerDown={onToolsPanelHandlePointerDown}
+          onPointerMove={onToolsPanelHandlePointerMove}
+          onPointerUp={onToolsPanelHandlePointerEnd}
+          onPointerCancel={onToolsPanelHandlePointerEnd}
+          onLostPointerCapture={onToolsPanelHandlePointerEnd}
           title={t("toolsPanel.dragHandle")}
           aria-label={t("toolsPanel.dragHandle")}
         >
@@ -1161,7 +1040,13 @@ export default function StudioConsole({
             aria-hidden
           />
         </button>
-        {mainToolsRowContent}
+        <div className="hidden sm:block">{mainToolsRowContent}</div>
+        <div className="flex max-w-full flex-wrap items-center gap-1.5 px-2 py-1.5 sm:hidden" role="toolbar" aria-label={t("mobile.tools")}>
+          {toolbarContent}
+          <button type="button" onClick={onAddText} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} aria-label={t("text.addNew")}><Type className="h-4 w-4" strokeWidth={ICON} /></button>
+          <button type="button" onClick={onAddImage} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`} aria-label={t("image.add")}><ImageIcon className="h-4 w-4" strokeWidth={ICON} /></button>
+          <button type="button" disabled={!canUndo} onClick={onUndo} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive} disabled:opacity-40`} aria-label={t("nav.undo")}><Undo2 className="h-4 w-4" strokeWidth={ICON} /></button>
+        </div>
       </div>
     </div>
   );
@@ -1266,71 +1151,6 @@ export default function StudioConsole({
         </div>
           </div>
         </div>
-      </div>
-
-      <div
-        className="fixed z-[90] sm:hidden"
-        style={{ right: `${mobileDockPos.x}px`, bottom: `${mobileDockPos.y}px` }}
-      >
-        {mobileFabOpen ? (
-          <div
-            className={cn(consoleToolsClusterClass, "mb-2 max-w-[86vw] flex-col items-start")}
-            onPointerDown={(e) => {
-              if (e.target === e.currentTarget) {
-                clearPanelLongPressTimer();
-                panelLongPressTimerRef.current = window.setTimeout(() => {
-                  setMobileFabPinned(false);
-                  setMobileFabOpen(false);
-                }, 550);
-              }
-            }}
-            onPointerUp={clearPanelLongPressTimer}
-            onPointerCancel={clearPanelLongPressTimer}
-            onPointerDownCapture={startDragHold}
-            onPointerMove={moveDragHold}
-            onPointerUpCapture={endDragHold}
-            onPointerCancelCapture={endDragHold}
-          >
-            <div className="flex w-full flex-wrap items-center gap-1.5" role="toolbar" aria-label={t("mobile.tools")}>
-              {toolbarContent}
-              <button type="button" onClick={onAddText} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`}><Type className="h-4 w-4" strokeWidth={ICON} /></button>
-              <button type="button" onClick={onAddImage} className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive}`}><ImageIcon className="h-4 w-4" strokeWidth={ICON} /></button>
-              <button
-                type="button"
-                disabled={!canUndo}
-                onClick={() => onUndo()}
-                className={`${toolButtonBase} h-8 w-8 rounded-md ${toolButtonInactive} disabled:cursor-not-allowed disabled:opacity-40`}
-                title={t("mobile.undo")}
-                aria-label={t("nav.undo")}
-              >
-                <Undo2 className="h-4 w-4" strokeWidth={ICON} aria-hidden />
-              </button>
-            </div>
-          </div>
-        ) : null}
-        <button
-          type="button"
-          onPointerDown={startFabLongPress}
-          onPointerUp={clearFabLongPressTimer}
-          onPointerCancel={clearFabLongPressTimer}
-          onPointerDownCapture={startDragHold}
-          onPointerMove={moveDragHold}
-          onPointerUpCapture={endDragHold}
-          onPointerCancelCapture={endDragHold}
-          onClick={toggleFab}
-          className={cn(
-            "inline-flex h-14 w-14 items-center justify-center rounded-full shadow-xl",
-            ivory
-              ? "bg-stone-800 text-[#f4efe4]"
-              : dark
-                ? "bg-zinc-200 text-zinc-900"
-                : "bg-zinc-900 text-white",
-          )}
-          aria-label={mobileFabOpen ? t("mobile.fab.close") : t("mobile.fab.open")}
-          title={mobileFabPinned ? t("mobile.fab.pinned") : t("mobile.fab.open")}
-        >
-          {mobileFabOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-        </button>
       </div>
 
       <header
