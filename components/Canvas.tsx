@@ -85,6 +85,9 @@ const DEFAULT_PENCIL_WIDTH = 3 as const;
 const DEFAULT_TEXT_SIZE: TextSizeOption = 14;
 const FORCE_EDIT_KEY = "mbForceEdit";
 const DOCUMENT_BOTTOM_PADDING = 24;
+const MOBILE_VISIBLE_LOGICAL_WIDTH = 320;
+const A4_LOGICAL_WIDTH = MOBILE_VISIBLE_LOGICAL_WIDTH * 3;
+const DOCUMENT_RIGHT_PADDING = 32;
 const SAVE_DEBOUNCE_MS = 800;
 const OFFLINE_AUTOSAVE_MS = 30_000;
 const OBJECT_UPDATED_AT_KEY = "mbUpdatedAt";
@@ -182,6 +185,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const [textFontSize, setTextFontSize] = useState<TextSizeOption>(DEFAULT_TEXT_SIZE);
   const [isImageDeleteMode, setIsImageDeleteMode] = useState(false);
   const [canvasHeight, setCanvasHeight] = useState(600);
+  const [canvasDisplayWidth, setCanvasDisplayWidth] = useState<number | null>(null);
   const [isSavingToDrawings, setIsSavingToDrawings] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [networkErrorTick, setNetworkErrorTick] = useState(0);
@@ -1094,6 +1098,24 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       return maxBottom;
     };
 
+    const getRightmostContentEdge = () => {
+      let edge = 0;
+      [imgCanvas, textCanvas, drawCanvas].forEach(canvas => canvas.getObjects().forEach(obj => {
+        if (!obj.visible) return;
+        const rect = obj.getBoundingRect();
+        if (obj instanceof fabric.Textbox) {
+          // A textbox's empty space is not content; do not expand merely because its box fills the page.
+          const ctx = textCanvas.contextContainer;
+          ctx.save();
+          ctx.font = `${obj.fontStyle ?? "normal"} ${obj.fontWeight ?? "normal"} ${obj.fontSize ?? 14}px ${obj.fontFamily ?? "Arial"}`;
+          const measured = Math.max(0,...(obj.text ?? "").split("\n").map(line => ctx.measureText(line).width));
+          ctx.restore();
+          edge = Math.max(edge, rect.left + Math.min(rect.width, measured * (obj.scaleX ?? 1)));
+        } else edge = Math.max(edge, rect.left + rect.width);
+      }));
+      return edge;
+    };
+
     const clampTextObjectToDocumentBounds = (obj: fabric.Object | null | undefined) => {
       if (!(obj instanceof fabric.IText) && !(obj instanceof fabric.Textbox)) {
         return;
@@ -1140,10 +1162,15 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     };
 
     const recalcDocumentHeight = () => {
-      const measuredWidth = boardContainerRef.current?.clientWidth ?? 0;
-      const displayWidth = Math.max(1, measuredWidth || Math.floor(window.innerWidth * 0.8));
-      const width = logicalBoardWidthRef.current || Math.max(320, displayWidth);
+      const mobile = window.matchMedia("(max-width: 639px)").matches;
+      const visibleWidth = mobile ? Math.max(1,window.innerWidth-24) : Math.min(653,Math.max(1,Math.floor(window.innerWidth*0.6133)));
+      const previousWidth = logicalBoardWidthRef.current || (mobile ? MOBILE_VISIBLE_LOGICAL_WIDTH : Math.max(320,visibleWidth));
+      const requiredRight = Math.ceil(getRightmostContentEdge()+DOCUMENT_RIGHT_PADDING);
+      // Never crop existing wide imported documents; only bound new automatic expansion.
+      const width = Math.max(previousWidth,Math.min(A4_LOGICAL_WIDTH,requiredRight));
       logicalBoardWidthRef.current = width;
+      const displayWidth = mobile ? Math.ceil(width*visibleWidth/MOBILE_VISIBLE_LOGICAL_WIDTH) : visibleWidth;
+      setCanvasDisplayWidth(prev=>prev===displayWidth?prev:displayWidth);
       const minHeight = getMinDocumentHeightForWidth(width);
       const contentBottom = getLowestContentBottom();
       const nextHeight = Math.max(
@@ -1359,6 +1386,26 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     };
     textCanvas.on("object:moving", onTextTransform);
     textCanvas.on("object:modified", onTextTransform);
+    textCanvas.on("text:changed", (event) => {
+      const obj = event.target;
+      if (!(obj instanceof fabric.Textbox) || !obj.isEditing || isLoadingDrawingRef.current) return;
+      const left = obj.left ?? TEXT_MIN_LEFT;
+      const oldWidth = logicalBoardWidthRef.current || textCanvas.getWidth();
+      if (oldWidth >= A4_LOGICAL_WIDTH || left + obj.getScaledWidth() < oldWidth - TEXT_RIGHT_GUTTER - 4) return;
+      const ctx = textCanvas.contextContainer;
+      ctx.save();
+      ctx.font = `${obj.fontStyle ?? "normal"} ${obj.fontWeight ?? "normal"} ${obj.fontSize ?? 14}px ${obj.fontFamily ?? "Arial"}`;
+      const wanted = Math.ceil(Math.max(0,...(obj.text ?? "").split("\n").map(line=>ctx.measureText(line).width)) + 12);
+      ctx.restore();
+      if (wanted <= (obj.width ?? 0)) return;
+      const scale = obj.scaleX || 1;
+      const width = Math.min(A4_LOGICAL_WIDTH,Math.ceil(left+wanted*scale+TEXT_RIGHT_GUTTER));
+      if (width <= oldWidth) return;
+      logicalBoardWidthRef.current = width;
+      obj.set({width:Math.max(120,Math.floor((width-left-TEXT_RIGHT_GUTTER)/scale))});
+      obj.initDimensions();obj.setCoords();
+      recalcDocumentHeight();queueSaveDocument();
+    });
 
     textCanvas.on("mouse:dblclick", (event) => {
       if (!(event.target instanceof fabric.IText) && !(event.target instanceof fabric.Textbox)) {
@@ -2212,13 +2259,13 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" onChange={onPdfSelected} className="hidden" />
       <input ref={projectInputRef} type="file" accept=".myboard,application/json" onChange={importPortableProject} className="hidden" />
       <div
-        className="h-full overflow-y-auto"
+        className="h-full overflow-auto"
         style={{ paddingTop: `${topChromePx}px` }}
       >
         <div
           className={cn(
-            "mx-auto flex w-full justify-center px-3 pb-8 pt-4",
-            BOARD_OUTER_MAX_CLASS,
+            "mx-auto flex justify-center px-3 pb-8 pt-4",
+            isMobileViewport ? "w-max min-w-full max-w-none" : cn("w-full", BOARD_OUTER_MAX_CLASS),
           )}
         >
           <div
@@ -2231,7 +2278,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
                   ? "border-zinc-700 bg-zinc-950"
                   : "border-gray-200 bg-white",
             )}
-            style={{ height: `${canvasHeight}px` }}
+            style={{ height: `${canvasHeight}px`, width: canvasDisplayWidth ?? undefined, flexShrink: 0 }}
           >
             <canvas ref={imgCanvasElementRef} className="absolute inset-0 z-[1]" />
             <canvas
