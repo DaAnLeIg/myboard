@@ -148,6 +148,8 @@ type EditableTextObject = fabric.IText | fabric.Textbox;
 
 export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const shapePreviewSvgRef = useRef<SVGSVGElement | null>(null);
+  const shapePreviewPathRef = useRef<SVGPathElement | null>(null);
   const imgCanvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const textCanvasElementRef = useRef<HTMLCanvasElement | null>(null);
   const drawCanvasElementRef = useRef<HTMLCanvasElement | null>(null);
@@ -1264,15 +1266,32 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
     });
 
     let shapeStart: { x: number; y: number; tool: ShapeTool } | null = null;
+    const clearShapePreview = () => {shapeStart=null;shapePreviewPathRef.current?.setAttribute("d","");};
+    const renderShapePreview = (pos:{x:number;y:number}) => {
+      if(!shapeStart)return;
+      const svg=shapePreviewSvgRef.current,path=shapePreviewPathRef.current;
+      if(!svg||!path)return;
+      svg.setAttribute("viewBox",`0 0 ${drawCanvas.getWidth()} ${drawCanvas.getHeight()}`);
+      path.setAttribute("d",shapePath(shapeStart.tool,shapeStart,pos)??"");
+      path.setAttribute("stroke",pencilColorRef.current);
+      path.setAttribute("stroke-width",String(pencilWidthRef.current));
+    };
+    window.addEventListener("blur",clearShapePreview);
+    drawCanvas.upperCanvasEl.addEventListener("pointercancel",clearShapePreview);
     drawCanvas.on("mouse:down", (event) => {
       const tool = activeToolRef.current;
       if (!isShapeTool(tool) || isImageDeleteModeRef.current || isLoadingDrawingRef.current) return;
       const pos = drawCanvas.getScenePoint(event.e);
       shapeStart = { x: pos.x, y: pos.y, tool };
     });
+    drawCanvas.on("mouse:move",event=>{
+      if(!shapeStart)return;
+      if(shapeStart.tool!==activeToolRef.current||isLoadingDrawingRef.current){clearShapePreview();return;}
+      renderShapePreview(drawCanvas.getScenePoint(event.e));
+    });
     drawCanvas.on("mouse:up", (event) => {
       const start = shapeStart;
-      shapeStart = null;
+      clearShapePreview();
       if (!start || start.tool !== activeToolRef.current || isLoadingDrawingRef.current) return;
       const pos = drawCanvas.getScenePoint(event.e);
       const d = shapePath(start.tool, start, pos);
@@ -1507,6 +1526,8 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
         historyDebounce = null;
       }
       window.removeEventListener("resize", scheduleRecalc);
+      window.removeEventListener("blur",clearShapePreview);
+      drawCanvas.upperCanvasEl.removeEventListener("pointercancel",clearShapePreview);
       recalcDocumentHeightRef.current = null;
       requestSaveRef.current = null;
       if (saveTimeoutRef.current) {
@@ -2289,6 +2310,9 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
               ref={drawCanvasElementRef}
               className={`absolute inset-0 z-[3] ${isImageDeleteMode ? "pointer-events-none" : "pointer-events-auto"}`}
             />
+            <svg ref={shapePreviewSvgRef} className="pointer-events-none absolute inset-0 z-[24] h-full w-full" preserveAspectRatio="none" aria-hidden="true">
+              <path ref={shapePreviewPathRef} fill="none" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
             <div
               className="pointer-events-none absolute inset-0 z-[25]"
               aria-hidden
