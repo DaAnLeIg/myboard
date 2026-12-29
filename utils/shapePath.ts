@@ -12,7 +12,8 @@ const dot = (a: V, b: V) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 const cross = (a: V,b: V): V => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
 const length = (a: V) => Math.hypot(...a);
 const unit = (a: V): V => { const n = length(a); return [a[0]/n,a[1]/n,a[2]/n]; };
-const view = unit([3, 2, 5]);
+// Avoid an exactly edge-on face in the tetrahedron projection.
+const view = unit([3, 2, 5.4]);
 const right = unit(cross([0,1,0],view));
 const up = cross(view,right);
 const signs = [-1,1];
