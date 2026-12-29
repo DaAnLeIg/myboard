@@ -1,3 +1,33 @@
+## Security release gate — 2026-12-29
+
+**Do not apply the older migration sequence below to the live project yet.**
+Read-only inspection on 2026-12-29 found two existing drawings and one
+legacy canvas document, no recorded migrations, missing `drawings.owner_token`
+and `drawings.updated_at`, no `canvas_objects`, and permissive public policies.
+There is no verified ownership mapping for the legacy rows. No production
+schema or data was modified.
+
+Development-only SQL:
+- `sql/staged_legacy_schema_reconciliation.sql` restores the expected
+  columns/object table and replaces permissive policies. Unknown-owner rows
+  are retained but isolated; it never invents a token or deletes a legacy
+  row. Cleanup is disabled pending recovery.
+- `sql/staged_room_authorization.sql` uses authenticated session identities
+  (including anonymous Auth sessions), one-use invitations, owner-only
+  administration, per-request revocation checks and per-object revisions.
+- `tests/legacy_schema_reconciliation.sql` and `tests/room_authorization.sql`
+  run on disposable PostgreSQL in CI, not on live data.
+
+Release still requires verified owner recovery/export for existing rows,
+migration rollout and rollback rehearsal, private media access instead of
+public Storage URLs, client integration of the server-authorized room API,
+and independent-browser tests against an isolated backend. Existing
+client-side broadcast/presence must not be treated as authorization.
+Do not apply production changes or promote the preview before these gates
+and the user's test confirmation.
+
+---
+
 ## Supabase Jobs
 
 ### 1) Apply migrations (in order)
