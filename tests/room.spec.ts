@@ -64,6 +64,19 @@ test("mobile text starts inside the board, wraps and document pan scrolls only t
     for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++){const k=(y*c.width+x)*4;if(pixels[k+3]>100&&pixels[k]<100&&pixels[k+1]<100&&pixels[k+2]<100){top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);}}
     return left>0 && bottom-top>20;
   })).toBe(true);
+  // Import a deliberately wider and taller document so both pan axes have content.
+  const originalRoom=new URL(page.url()).searchParams.get("room");
+  page.on("dialog",dialog=>dialog.accept());
+  const data={format:"myboard",version:1,name:"Pan QA",snapshot:{
+    canvasWidth:960,canvasHeight:1600,imgLayer:{objects:[]},textLayer:{objects:[]},
+    drawLayer:{objects:[{type:"Path",path:[["M",40,50],["L",900,1500]],stroke:"#0000ff",strokeWidth:3,fill:"transparent"}]}
+  }};
+  await page.locator('input[accept=".myboard,application/json"]').setInputFiles({
+    name:"pan.myboard",mimeType:"application/json",buffer:Buffer.from(JSON.stringify(data))
+  });
+  await expect.poll(()=>new URL(page.url()).searchParams.get("room")).not.toBe(originalRoom);
+  const vp=page.locator("[data-myboard-viewport]");
+  await expect.poll(()=>vp.evaluate(el=>el.scrollWidth-el.clientWidth)).toBeGreaterThan(100);
   await page.getByRole("button",{name:"Pan document",exact:true}).click();
   const surface=page.getByTestId("document-pan-surface");
   await expect(surface).toBeVisible();
@@ -72,9 +85,10 @@ test("mobile text starts inside the board, wraps and document pan scrolls only t
   const viewport=page.locator("[data-myboard-viewport]");
   await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height*.7);
   await page.mouse.down();
-  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height*.25,{steps:8});
+  await page.mouse.move(bounds.x+bounds.width*.15,bounds.y+bounds.height*.25,{steps:8});
   await page.mouse.up();
   await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  await expect.poll(()=>viewport.evaluate(el=>el.scrollLeft)).toBeGreaterThan(0);
   expect(await page.evaluate(()=>window.scrollX)).toBe(0);
   await page.getByRole("button",{name:"Pan document",exact:true}).click();
   await expect(surface).toHaveCount(0);
