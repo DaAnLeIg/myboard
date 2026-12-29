@@ -47,3 +47,36 @@ test("editable project import opens a separate local room", async ({ page }) => 
   await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
   expect(new URL(page.url()).searchParams.get("room")).toBe(newRoom);
 });
+
+test("mobile text starts inside the board, wraps and document pan scrolls only the viewport", async ({ browser }) => {
+  const context = await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  const page = await context.newPage();
+  await page.route("https://example.supabase.co/**", route => route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  await page.getByRole("button",{name:"Insert new text",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
+  await page.keyboard.insertText(Array.from({length:50},(_,i)=>String(i+1)).join(" "));
+  const textCanvas=page.locator("canvas.lower-canvas").nth(1);
+  await expect.poll(()=>textCanvas.evaluate(el=>{
+    const c=el as HTMLCanvasElement,ctx=c.getContext("2d")!,pixels=ctx.getImageData(0,0,c.width,c.height).data;
+    let top=c.height,bottom=-1,left=c.width;
+    for(let y=0;y<c.height;y++) for(let x=0;x<c.width;x++){const k=(y*c.width+x)*4;if(pixels[k+3]>100&&pixels[k]<100&&pixels[k+1]<100&&pixels[k+2]<100){top=Math.min(top,y);bottom=Math.max(bottom,y);left=Math.min(left,x);}}
+    return left>0 && bottom-top>20;
+  })).toBe(true);
+  await page.getByRole("button",{name:"Pan document",exact:true}).click();
+  const surface=page.getByTestId("document-pan-surface");
+  await expect(surface).toBeVisible();
+  const bounds=await surface.boundingBox();
+  if(!bounds)throw new Error("No pan surface");
+  const viewport=page.locator("[data-myboard-viewport]");
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height*.7);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height*.25,{steps:8});
+  await page.mouse.up();
+  await expect.poll(()=>viewport.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
+  expect(await page.evaluate(()=>window.scrollX)).toBe(0);
+  await page.getByRole("button",{name:"Pan document",exact:true}).click();
+  await expect(surface).toHaveCount(0);
+  await context.close();
+});
