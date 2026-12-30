@@ -204,3 +204,40 @@ test("participant counter offers invitation channels and separates viewer, edito
   }
   await owner.close();
 });
+
+test("app update menu checks the build and preserves the owner's draft before reloading",async({browser})=>{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US",serviceWorkers:"block"});
+  const page=await ctx.newPage();
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  const room=new URL(page.url()).searchParams.get("room");
+  const v=await page.request.get("/api/version");
+  expect(v.ok()).toBe(true);
+  expect(v.headers()["cache-control"]).toContain("no-store");
+  const {buildId}=await v.json();
+  await page.route("**/api/version",route=>route.fulfill({json:{buildId}}));
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Update app"}).click();
+  await expect(page.getByTestId("app-update-status")).toHaveText("You have the latest version.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"Insert new text",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
+  await page.keyboard.insertText("Update recovery QA");
+  await page.unroute("**/api/version");
+  await page.route("**/api/version",route=>route.fulfill({json:{buildId:buildId+"-new"}}));
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await Promise.all([page.waitForEvent("domcontentloaded"),page.getByRole("menuitem",{name:"Update app"}).click()]);
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  expect(new URL(page.url()).searchParams.get("room")).toBe(room);
+  const restored=await page.evaluate(async(id)=>{
+    return new Promise<boolean>((resolve,reject)=>{
+      const req=indexedDB.open("myboard-local");
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{const db=req.result;const read=db.transaction("canvas_snapshots").objectStore("canvas_snapshots").get("draft:"+id);read.onsuccess=()=>{resolve(JSON.stringify(read.result?.snapshot).includes("Update recovery QA"));db.close();};read.onerror=()=>reject(read.error);};
+    });
+  },room);
+  expect(restored).toBe(true);
+  await ctx.close();
+});

@@ -22,11 +22,13 @@ import {
   X,
   GripHorizontal,
   Move,
+  RefreshCw,
 } from "lucide-react";
 import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
 import { InviteMenu } from "./InviteMenu";
+import { checkAppVersion,refreshAppWorker } from "../utils/appVersion";
 import { buildInviteUrl,type RoomRole } from "../utils/roomAccess";
 import { cn } from "../utils/cn";
 import { ROOM_PARAM } from "../hooks/useCollaboration";
@@ -119,6 +121,7 @@ type StudioConsoleProps = {
   onShareBoard?: () => Promise<boolean>;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onNewDocument?: () => void | Promise<void>;
+  onPrepareUpdate: () => Promise<void>;
 };
 
 export default function StudioConsole({
@@ -169,6 +172,7 @@ export default function StudioConsole({
   onShareBoard,
   onFileChange,
   onNewDocument,
+  onPrepareUpdate,
 }: StudioConsoleProps) {
   const path = usePathname();
   const { t } = useLocale();
@@ -532,6 +536,24 @@ export default function StudioConsole({
   const [saveSuccessFlash, setSaveSuccessFlash] = useState(false);
   const [sharePanelOpen, setSharePanelOpen] = useState(false);
   const [navMoreOpen, setNavMoreOpen] = useState(false);
+  const [updateStatus,setUpdateStatus]=useState<"idle"|"checking"|"current"|"offline"|"saving"|"failed"|"saveFailed">("idle");
+  const updateInFlight=useRef(false);
+  const runAppUpdate=async()=>{
+    if(updateInFlight.current||isSavingToDrawings||isProcessing)return;
+    if(!navigator.onLine){setUpdateStatus("offline");return;}
+    updateInFlight.current=true;setUpdateStatus("checking");
+    try{
+      const result=await checkAppVersion();
+      if(result==="current"){setUpdateStatus("current");return;}
+      if(!window.confirm(t(roomRole==="owner"?"update.confirm":"update.guestConfirm"))){setUpdateStatus("idle");return;}
+      setUpdateStatus("saving");
+      try{await onPrepareUpdate();}
+      catch(error){console.warn("Update cancelled: local document backup failed",error);setUpdateStatus("saveFailed");return;}
+      await refreshAppWorker();
+      window.location.reload();
+    }catch(error){console.warn("App version check failed",error);setUpdateStatus("failed");}
+    finally{updateInFlight.current=false;}
+  };
   const [navMorePos, setNavMorePos] = useState<{ top: number; left: number } | null>(null);
   const navMoreAnchorRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -1193,6 +1215,13 @@ export default function StudioConsole({
               <CircleAlert className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
               <span>{t("action.privacy")}</span>
             </Link>
+            <button type="button" role="menuitem" className={cn(navMoreRow,"disabled:opacity-50")}
+              disabled={isProcessing||isSavingToDrawings||updateStatus==="checking"||updateStatus==="saving"}
+              onClick={()=>void runAppUpdate()}>
+              <RefreshCw className={cn("h-4 w-4 shrink-0", (updateStatus==="checking"||updateStatus==="saving")&&"animate-spin")} strokeWidth={ICON} aria-hidden/>
+              <span>{t("update.action")}</span>
+            </button>
+            {updateStatus!=="idle"&&<p role="status" data-testid="app-update-status" className="px-2 py-1 text-xs opacity-80">{t("update."+updateStatus)}</p>}
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
 
 

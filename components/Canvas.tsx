@@ -2276,6 +2276,15 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
           );
         }}
         onNewDocument={handleNewDocument}
+        onPrepareUpdate={async()=>{
+          if(!isOwner)return;
+          const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
+          if(!img||!text||!draw||isLoadingDrawingRef.current)throw new Error("Document is not ready");
+          clearTextEditingVisuals();
+          // Await the IndexedDB transaction before navigation. Do not depend on
+          // a network save or clear any browser storage during an app update.
+          await persistSnapshotLocally(snapshotFromCanvases(img,text,draw),{pendingSync:true});
+        }}
         onPaletteColor={handlePaletteColor}
         onPencil={()=>{
           clearTextEditingVisuals();

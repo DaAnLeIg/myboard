@@ -25,7 +25,7 @@ self.addEventListener("fetch", (event) => {
     const cached = await caches.match(request);
     if (immutable && cached) return cached;
     try {
-      const response = await fetch(request);
+      const response = await fetch(request, navigation ? { cache: "no-store" } : undefined);
       if (response.ok && response.type === "basic" && !/no-store|private/i.test(response.headers.get("cache-control") ?? "")) {
         await cache.put(request, response.clone()).catch(() => {});
       }
