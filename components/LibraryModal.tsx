@@ -11,6 +11,7 @@ import { type DrawingRow, deleteDrawingById, listDrawings } from "../utils/drawi
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { useSavedWorksRefresh } from "../contexts/SavedWorksRefreshContext";
 import { cn } from "../utils/cn";
+import { rememberOwnedRoom,newOwnedRoom,buildInviteUrl } from "../utils/roomAccess";
 
 export default function LibraryModal() {
   const { t, localeBcp47 } = useLocale();
@@ -33,7 +34,7 @@ export default function LibraryModal() {
     try {
       const local = await listLocalDrafts();
       const names = await db.projects.bulkGet(local.map(row => row.id));
-      setDrafts(local.map((row, i) => ({ ...row, name: names[i]?.name || t("library.localDraft") })));
+      setDrafts(local.map((row, i) => ({ ...row, name: row.savedName || names[i]?.name || t("library.localDraft") })));
     } catch (e) { console.warn("Local draft listing failed", e); }
     try {
       const data = await listDrawings();
@@ -84,12 +85,14 @@ export default function LibraryModal() {
 
   const openOnBoard = (row: DrawingRow) => {
     close();
-    window.location.assign(`/?id=${encodeURIComponent(row.id)}&room=${encodeURIComponent(row.room_id || crypto.randomUUID())}`);
+    const room=row.room_id||newOwnedRoom();rememberOwnedRoom(room);
+    window.location.assign(`/?id=${encodeURIComponent(row.id)}&room=${encodeURIComponent(room)}`);
   };
 
   const shareDrawingLink = async (row: DrawingRow) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = row.room_id ? `${origin}/room/${encodeURIComponent(row.room_id)}?id=${encodeURIComponent(row.id)}` : `${origin}/?id=${encodeURIComponent(row.id)}`;
+    if(!row.room_id){openOnBoard(row);return;}
+    const url=buildInviteUrl(origin,row.room_id,"editor");
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
         await navigator.share({
@@ -261,15 +264,16 @@ export default function LibraryModal() {
             className="mb-3 w-full rounded-lg border border-current/20 bg-transparent px-3 py-2 text-sm" />}
           {drafts.length > 0 && (
             <div className="mb-4">
-              <h3 className="mb-2 text-sm font-medium">{t("library.localDrafts")}</h3>
+              <h3 className="mb-2 text-sm font-medium">{t("library.deviceWorks")}</h3>
               <ul className="grid gap-2 sm:grid-cols-2">
                 {drafts.filter(d => d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(d => (
                   <li key={d.id} className={cn(cardClass, "min-h-0")}>
                     <p className="truncate text-sm font-medium">{d.name}</p>
+                    <p className="text-xs opacity-70">{t(d.savedName?"library.savedOnDevice":"library.localDraft")}</p>
                     <p className="text-xs opacity-70">{new Date(d.updatedAt).toLocaleString(localeBcp47)}</p>
                     <button type="button" className={rowActionBtn + " ms-auto"}
                       aria-label={t("library.openAria", { name: d.name })}
-                      onClick={() => window.location.assign(`/?room=${encodeURIComponent(d.id.slice(6))}`)}>
+                      onClick={() => {const room=d.id.slice(6);rememberOwnedRoom(room);window.location.assign(`/?room=${encodeURIComponent(room)}`);}}>
                       <FolderOpen className="h-4 w-4" aria-hidden />
                     </button>
                   </li>

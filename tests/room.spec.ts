@@ -17,14 +17,14 @@ test("independent home visits generate distinct room identifiers", async ({ brow
   await a.close(); await b.close();
 });
 
-test("share dialog generates an invitation QR locally", async ({ page }) => {
+test("app share dialog generates an app QR locally", async ({ page }) => {
   await page.route("https://example.supabase.co/**", route => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
   await page.goto("/");
   await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
   await page.getByRole("button", { name: "More: share, privacy, save, download" }).click();
   await page.getByRole("menuitem", { name: "Share", exact: true }).click();
-  await page.getByRole("button", { name: "Invitation QR code" }).click();
-  await expect(page.getByRole("img", { name: "Invitation QR code" })).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await page.getByRole("button", { name: "App QR code" }).click();
+  await expect(page.getByRole("img", { name: "App QR code" })).toHaveAttribute("src", /^data:image\/png;base64,/);
 });
 test("editable project import opens a separate local room", async ({ page }) => {
   await page.route("https://example.supabase.co/**", route => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
@@ -154,4 +154,138 @@ test("mobile language picker stays visible, translates navigation and privacy, a
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("lang","he");
   await context.close();
+});
+
+test("participant counter offers invitation channels and separates viewer, editor, owner controls",async({browser})=>{
+  const owner=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+  const page=await owner.newPage();
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(s:string)=>sessionStorage.setItem("qa-invite",s)}});
+    window.open=((url?:string|URL)=>{sessionStorage.setItem("qa-open",String(url));return null;}) as typeof window.open;
+  });
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  await page.getByRole("button",{name:/Users online:/}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByText("Invite users",{exact:true})).toBeVisible();
+  for(const channel of ["WhatsApp","Instagram","Facebook","Email","Telegram"])await expect(dialog.getByRole("button",{name:channel,exact:true})).toBeVisible();
+  await expect(dialog.getByRole("region",{name:"Invited users"})).toBeVisible();
+  await dialog.getByRole("textbox",{name:"Recipient name (optional)"}).fill("Viewer QA");
+  await dialog.getByRole("radio",{name:"View only"}).check();
+  await dialog.getByRole("region",{name:"Invite users",exact:true}).getByRole("button",{name:"Copy link",exact:true}).click();
+  const viewerUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
+  expect(viewerUrl).toMatch(/\/room\/[\da-f-]+\?access=viewer&invite=[\da-f-]+$/);
+  await expect(dialog.getByTestId("invited-user").filter({hasText:"Viewer QA"})).toHaveAttribute("data-invite-status","pending");
+  await dialog.getByRole("button",{name:"WhatsApp",exact:true}).click();
+  expect(await page.evaluate(()=>sessionStorage.getItem("qa-open"))).toContain("https://wa.me/?text=");
+  await dialog.getByRole("radio",{name:"Can edit"}).check();
+  await dialog.getByRole("region",{name:"Invite users",exact:true}).getByRole("button",{name:"Copy link",exact:true}).click();
+  const editorUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
+  expect(editorUrl).toMatch(/\?access=editor&invite=[\da-f-]+$/);
+  expect(new URL(editorUrl!).searchParams.get("invite")).not.toBe(new URL(viewerUrl!).searchParams.get("invite"));
+  await expect(dialog.getByTestId("invited-user")).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await expect(page.getByRole("button",{name:"Save to app library: set title"})).toBeVisible();
+  for(const [role,url] of [["viewer",viewerUrl],["editor",editorUrl]] as const){
+    if(!url)throw Error("Missing invite");
+    const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+    const guest=await ctx.newPage();
+    await guest.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+    await guest.goto(url);
+    await expect(guest).toHaveURL(new RegExp("access="+role));
+    expect(new URL(guest.url()).searchParams.get("invite")).toBe(new URL(url).searchParams.get("invite"));
+    await expect(guest.locator("canvas.upper-canvas")).toHaveCount(3);
+    await expect(guest.getByTestId("read-only-board")).toHaveCount(role==="viewer"?1:0);
+    await expect(guest.getByRole("toolbar")).toHaveCount(role==="viewer"?0:1);
+    await guest.getByRole("button",{name:/Users online:/}).click();
+    await expect(guest.getByRole("dialog").getByText("You joined as a guest.")).toBeVisible();
+    await expect(guest.getByRole("button",{name:"WhatsApp",exact:true})).toHaveCount(0);
+    await guest.keyboard.press("Escape");
+    await guest.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+    await expect(guest.getByRole("button",{name:"Save to app library: set title"})).toHaveCount(0);
+    await expect(guest.getByText("Only the owner saves the document.",{exact:true})).toBeVisible();
+    await ctx.close();
+  }
+  await owner.close();
+});
+
+test("app update menu checks the build and preserves the owner's draft before reloading",async({browser})=>{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US",serviceWorkers:"block"});
+  const page=await ctx.newPage();
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  const room=new URL(page.url()).searchParams.get("room");
+  const v=await page.request.get("/api/version");
+  expect(v.ok()).toBe(true);
+  expect(v.headers()["cache-control"]).toContain("no-store");
+  const {buildId}=await v.json();
+  await page.route("**/api/version",route=>route.fulfill({json:{buildId}}));
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Update app"}).click();
+  await expect(page.getByTestId("app-update-status")).toHaveText("You have the latest version.");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"Insert new text",exact:true}).click();
+  await expect.poll(()=>page.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
+  await page.keyboard.insertText("Update recovery QA");
+  await page.unroute("**/api/version");
+  await page.route("**/api/version",route=>route.fulfill({json:{buildId:buildId+"-new"}}));
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  page.once("dialog",dialog=>dialog.accept());
+  await Promise.all([page.waitForEvent("domcontentloaded"),page.getByRole("menuitem",{name:"Update app"}).click()]);
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  expect(new URL(page.url()).searchParams.get("room")).toBe(room);
+  const restored=await page.evaluate(async(id)=>{
+    return new Promise<boolean>((resolve,reject)=>{
+      const req=indexedDB.open("myboard-local");
+      req.onerror=()=>reject(req.error);
+      req.onsuccess=()=>{const db=req.result;const read=db.transaction("canvas_snapshots").objectStore("canvas_snapshots").get("draft:"+id);read.onsuccess=()=>{resolve(JSON.stringify(read.result?.snapshot).includes("Update recovery QA"));db.close();};read.onerror=()=>reject(read.error);};
+    });
+  },room);
+  expect(restored).toBe(true);
+  await ctx.close();
+});
+
+test("save stays in app library; downloads choose a destination and app sharing is separate",async({browser})=>{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US",serviceWorkers:"block"});
+  const page=await ctx.newPage();
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await expect(page.getByRole("menuitem",{name:"Terms of use",exact:true})).toBeVisible();
+  await expect(page.getByRole("menuitem",{name:"Save a copy",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("menuitem",{name:"Import PDF to annotate",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Save to app library: set title"}).click();
+  await page.getByRole("textbox",{name:"Work title"}).fill("Local save QA");
+  await page.getByRole("button",{name:"Confirm save",exact:true}).click();
+  await expect.poll(()=>page.evaluate(async()=>new Promise<string|undefined>((resolve,reject)=>{
+    const room=new URL(location.href).searchParams.get("room"),req=indexedDB.open("myboard-local");
+    req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const get=db.transaction("canvas_snapshots").objectStore("canvas_snapshots").get("draft:"+room);get.onsuccess=()=>{resolve(get.result?.savedName);db.close();};get.onerror=()=>reject(get.error);};
+  }))).toBe("Local save QA");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Download PNG"}).click();
+  const modal=page.getByRole("dialog",{name:"Choose where to save"});
+  await expect(modal.getByRole("button",{name:"Device storage"})).toBeVisible();
+  await expect(modal.getByRole("combobox",{name:"Cloud storage"})).toBeVisible();
+  await modal.getByRole("combobox",{name:"Cloud storage"}).selectOption("Dropbox");
+  await expect(modal.getByRole("link",{name:"Open Dropbox"})).toHaveAttribute("href","https://www.dropbox.com/");
+  const [download]=await Promise.all([page.waitForEvent("download"),modal.getByRole("button",{name:"Device storage"}).click()]);
+  expect(download.suggestedFilename()).toBe("Local save QA.png");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Share",exact:true}).click();
+  const appShare=page.getByRole("dialog",{name:"Share MyBoard"});
+  await expect(appShare.getByRole("textbox",{name:"App link"})).toHaveValue("https://myboard-git-myboard-invitations-daanleigs-projects.vercel.app/");
+  await expect(appShare.getByRole("button",{name:"PDF",exact:true})).toHaveCount(0);
+  for(const name of ["WhatsApp","Telegram","Facebook","Instagram","Email","More sharing options"])await expect(appShare.getByRole("button",{name,exact:true})).toBeVisible();
+  await page.evaluate(()=>{window.open=((url?:string|URL)=>{sessionStorage.setItem("app-share-url",String(url));return null;}) as typeof window.open;});
+  await appShare.getByRole("button",{name:"WhatsApp",exact:true}).click();
+  const target=await page.evaluate(()=>sessionStorage.getItem("app-share-url"));
+  expect(decodeURIComponent(target??"")).toContain("https://myboard-git-myboard-invitations-daanleigs-projects.vercel.app/");
+  expect(decodeURIComponent(target??"")).not.toMatch(/room=|access=|invite=|\/room\//);
+  await ctx.close();
 });

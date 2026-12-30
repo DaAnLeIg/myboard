@@ -13,6 +13,8 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
+import type { RoomRole } from "../utils/roomAccess";
+import {normalizePresence,type RoomPresence} from "../utils/invitationPresence";
 
 const BROADCAST_ADD_OBJECT = "collab-object-add";
 const BROADCAST_REMOVE_OBJECT = "collab-object-remove";
@@ -275,6 +277,8 @@ function getRemoteImageSrc(obj: FabricObject): string | undefined {
       return el.src;
     }
   }
+  const storedPath=obj.get(STORAGE_PATH_KEY as never) as unknown;
+  if(typeof storedPath==="string"&&/^uploads\/[a-zA-Z0-9._-]+$/.test(storedPath))return supabase.storage.from("images").getPublicUrl(storedPath).data.publicUrl;
   return undefined;
 }
 
@@ -535,6 +539,8 @@ export function removeObjectByCollabId(
 
 export type UseRoomCollabInput = {
   enabled: boolean;
+  role:RoomRole;
+  inviteId?:string;
   canvasesReady: boolean;
   isRestoringRef: React.MutableRefObject<boolean>;
   imgCanvasRef: React.RefObject<Canvas | null>;
@@ -548,6 +554,8 @@ export type UseRoomCollabInput = {
  */
 export function useRoomCollaboration({
   enabled,
+  role,
+  inviteId,
   canvasesReady,
   isRestoringRef,
   imgCanvasRef,
@@ -564,6 +572,7 @@ export function useRoomCollaboration({
   const [roomFull, setRoomFull] = useState(false);
   const [cursors, setCursors] = useState<RemoteCursor[]>([]);
   const [participants, setParticipants] = useState(0);
+  const [presence,setPresence]=useState<RoomPresence[]>([]);
   const lastCursorAtRef = useRef(0);
   const roomFullRef = useRef(false);
   roomFullRef.current = roomFull;
@@ -683,8 +692,11 @@ export function useRoomCollaboration({
     channel
       .on("presence", { event: "sync" }, () => {
         const st = channel.presenceState() as Record<string, unknown[]>;
-        const n = Object.keys(st).length;
+        if(!active)return;
+        const membersNow=normalizePresence(st);
+        const n=membersNow.length;
         setParticipants(n);
+        setPresence(membersNow.filter(p=>p.clientId!==clientIdRef.current));
         if (n > MAX_ROOM_PARTICIPANTS) {
           const members = Object.values(st).flat() as {clientId?: string; at?: string}[];
           members.sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
@@ -702,15 +714,18 @@ export function useRoomCollaboration({
         if (!request?.requester || request.roomId !== roomId || request.requester === clientIdRef.current || isRestoringRef.current) return;
         // Only the earliest active peer responds. This is a best-effort live catch-up,
         // not persistent server-side authorization or a durable collaboration log.
-        const peers = (Object.values(channel.presenceState()) as {clientId?: string; at?: string}[][]).flat()
-          .filter(p => p.clientId && p.clientId !== request.requester)
-          .sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
+        if(role==="viewer")return;
+        const peers = (Object.values(channel.presenceState()) as {clientId?: string; at?: string;role?:RoomRole}[][]).flat()
+          .filter(p => p.clientId && p.clientId !== request.requester && p.role!=="viewer")
+          .sort((a,b) => Number(b.role==="owner")-Number(a.role==="owner") || String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
         if (peers[0]?.clientId !== clientIdRef.current) return;
         for (const layer of ["img", "text", "draw"] as const) {
           for (const object of getCanvas(layer)?.getObjects() ?? []) {
-            if (layer === "img" && !getRemoteImageSrc(object)) continue;
+            const remoteSrc=layer==="img"?getRemoteImageSrc(object):undefined;
+            if(layer==="img"&&!remoteSrc)continue;
             const id = ensureCollabId(object);
             const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY, SHAPE_MODEL_KEY]) as Record<string, unknown>;
+            if(remoteSrc)data.src=remoteSrc;
             data[COLLAB_ID_KEY] = id;
             data[FORCE_EDIT_KEY] = false;
             void channel.send({ type: "broadcast", event: BROADCAST_ADD_OBJECT, payload: packPayload({
@@ -721,7 +736,7 @@ export function useRoomCollaboration({
       });
 
     const sendAdd = (payload: ObjectAddPayload) => {
-      if (isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
+      if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
       const data = {
@@ -733,7 +748,7 @@ export function useRoomCollaboration({
     };
 
     const sendRemove = (payload: ObjectRemovePayload) => {
-      if (isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
+      if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
       void channel
@@ -1078,6 +1093,8 @@ export function useRoomCollaboration({
 
     let catchupTimer: ReturnType<typeof setTimeout> | undefined;
     channel.subscribe((status: string) => {
+      if(!active)return;
+      if(status==="CLOSED"||status==="CHANNEL_ERROR"||status==="TIMED_OUT"){setPresence([]);setParticipants(0);}
       if (status === "SUBSCRIBED") {
         void (async () => {
           const n0 = Object.keys(channel.presenceState()).length;
@@ -1090,6 +1107,8 @@ export function useRoomCollaboration({
               clientId: clientIdRef.current,
               name: nameRef.current,
               color: colorRef.current,
+              role,
+              ...(role!=="owner"&&inviteId?{inviteId}:{}),
               at: new Date().toISOString(),
             });
             clearTimeout(catchupTimer);
@@ -1107,6 +1126,8 @@ export function useRoomCollaboration({
 
     return () => {
       active = false;
+      setPresence([]);
+      setParticipants(0);
       clearTimeout(catchupTimer);
       clearInterval(iv);
       if (textModTimer.current) {
@@ -1129,7 +1150,7 @@ export function useRoomCollaboration({
       drawC.off("object:removed", onDrawLayerRemoved);
       void supabase.removeChannel(channel);
     };
-  }, [enabled, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
+  }, [enabled, role, inviteId, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
 
   return {
     roomId,
@@ -1137,5 +1158,6 @@ export function useRoomCollaboration({
     roomFull,
     cursors,
     participants: Math.max(participants, 1),
+    presence,
   };
 }

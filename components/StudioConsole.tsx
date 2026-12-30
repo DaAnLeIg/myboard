@@ -19,13 +19,19 @@ import {
   Trash2,
   Type,
   Undo2,
-  X,
   GripHorizontal,
   Move,
+  RefreshCw,
 } from "lucide-react";
 import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
+import { InviteMenu } from "./InviteMenu";
+import type {RoomPresence} from "../utils/invitationPresence";
+import {FileActionDialog,type DocumentFileFormat} from "./FileActionDialog";
+import { AppShareDialog } from "./AppShareDialog";
+import { checkAppVersion,refreshAppWorker } from "../utils/appVersion";
+import type { RoomRole } from "../utils/roomAccess";
 import { cn } from "../utils/cn";
 import { ROOM_PARAM } from "../hooks/useCollaboration";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -67,6 +73,7 @@ export type { BoardChrome } from "../lib/boardTheme";
 export type BoardExportFormat = "png" | "jpeg" | "pdf" | "pdf-a4" | "pdf-a3";
 
 type StudioConsoleProps = {
+  roomRole:RoomRole;
   activeTool: Tool;
   pencilColor: string;
   pencilWidth: 1 | 3 | 5;
@@ -83,6 +90,7 @@ type StudioConsoleProps = {
   textColor: string;
   collabRoomId: string;
   collabParticipants: number;
+  collabPresence:RoomPresence[];
   roomFull: boolean;
   maxRoomParticipants: number;
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -94,9 +102,7 @@ type StudioConsoleProps = {
   onUndo: () => void;
   canRedo: boolean;
   onRedo: () => void;
-  onExportProject: () => void | Promise<void>;
   onImportProject: () => void;
-  onImportPdf: () => void;
   onMyBoardInvert: () => void;
   onMyBoardComfort: () => void;
   onPaletteColor: (hex: string) => void;
@@ -110,15 +116,16 @@ type StudioConsoleProps = {
   onAddText: () => void;
   onAddImage: () => void;
   onToggleImageDelete: () => void;
-  onSaveToDatabase: (name: string, copy?: boolean) => void | Promise<void>;
+  onSaveToDatabase: (name:string) => void | Promise<void>;
   defaultWorkName: string;
-  onExportBoard: (format: BoardExportFormat) => void | Promise<void>;
-  onShareBoard?: () => Promise<boolean>;
+  onPrepareFile:(format:DocumentFileFormat)=>Promise<File>;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onNewDocument?: () => void | Promise<void>;
+  onPrepareUpdate: () => Promise<void>;
 };
 
 export default function StudioConsole({
+  roomRole,
   activeTool,
   pencilColor,
   pencilWidth,
@@ -133,6 +140,7 @@ export default function StudioConsole({
   textColor,
   collabRoomId,
   collabParticipants,
+  collabPresence,
   roomFull,
   maxRoomParticipants,
   fileInputRef,
@@ -143,9 +151,7 @@ export default function StudioConsole({
   onUndo,
   canRedo,
   onRedo,
-  onExportProject,
   onImportProject,
-  onImportPdf,
   onMyBoardInvert,
   onMyBoardComfort,
   onPaletteColor,
@@ -161,10 +167,10 @@ export default function StudioConsole({
   onToggleImageDelete,
   onSaveToDatabase,
   defaultWorkName,
-  onExportBoard,
-  onShareBoard,
+  onPrepareFile,
   onFileChange,
   onNewDocument,
+  onPrepareUpdate,
 }: StudioConsoleProps) {
   const path = usePathname();
   const { t } = useLocale();
@@ -319,56 +325,9 @@ export default function StudioConsole({
         ? "border-stone-600 bg-stone-800 text-[#f4efe4] hover:bg-stone-700"
         : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
   );
-  const shareDialogSurface = cn(
-    "relative z-[1] w-full max-w-md rounded-2xl border p-5 shadow-2xl",
-    dark
-      ? "border-zinc-600 bg-zinc-800"
-      : ivory
-        ? "border-stone-300 bg-[#f4efe4]"
-        : "border-zinc-200 bg-white",
-  );
-  const shareDialogTitle = dark ? "text-zinc-100" : ivory ? "text-stone-900" : "text-zinc-900";
-  const shareDialogMuted = dark ? "text-zinc-400" : ivory ? "text-stone-600" : "text-zinc-500";
-  const shareDialogBody = dark ? "text-zinc-300" : ivory ? "text-stone-800" : "text-zinc-700";
-  const shareCloseBtn = cn(
-    "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition",
-    dark
-      ? "text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100"
-      : ivory
-        ? "text-stone-500 hover:bg-[#e8e4d4] hover:text-stone-900"
-        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900",
-  );
-  const shareFieldLabel = dark ? "text-zinc-400" : ivory ? "text-stone-600" : "text-zinc-500";
-  const shareMono = dark ? "text-zinc-200" : ivory ? "text-stone-900" : "text-zinc-900";
-  const shareMonoSm = dark ? "text-zinc-400" : ivory ? "text-stone-700" : "text-zinc-700";
-  const shareCopyBtn = cn(
-    "mt-2 w-full rounded-lg border py-2 text-sm font-medium transition",
-    dark
-      ? "border-zinc-500 bg-zinc-700/80 text-zinc-100 hover:bg-zinc-700"
-      : ivory
-        ? "border-stone-400 bg-[#e8e4d4] text-stone-900 hover:bg-[#ddd8c8]"
-        : "border-zinc-300 bg-zinc-50 text-zinc-800 hover:bg-zinc-100",
-  );
-  const shareNativeBtn = cn(
-    "inline-flex w-full items-center justify-center rounded-lg border px-4 py-2.5 text-sm font-medium transition sm:w-auto",
-    dark
-      ? "border-zinc-200 bg-zinc-200 text-zinc-900 hover:bg-zinc-100"
-      : ivory
-        ? "border-stone-700 bg-stone-800 text-[#f4efe4] hover:bg-stone-700"
-        : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
-  );
-  const shareDoneBtn = cn(
-    "inline-flex w-full items-center justify-center rounded-lg border px-4 py-2.5 text-sm font-medium transition sm:w-auto",
-    dark
-      ? "border-zinc-500 bg-zinc-700/50 text-zinc-100 hover:bg-zinc-700"
-      : ivory
-        ? "border-stone-300 bg-[#e8e4d4] text-stone-900 hover:bg-[#ddd8c8]"
-        : "border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50",
-  );
-
-  /** Участники: те же плоскости, что на неактивных пунктах навигации, без тени; как плотный chip рядом с квадратными кнопками. */
   const participantStatusPill = (
-    <div
+    <InviteMenu room={collabRoomId} role={roomRole} presence={collabPresence} dark={dark} ivory={ivory}>
+    <button type="button"
       className={cn(
         "inline-flex h-9 min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition",
         dark
@@ -377,7 +336,6 @@ export default function StudioConsole({
             ? "border-stone-300 bg-[#e8e4d4] text-stone-900 shadow-none hover:bg-[#ddd8c8]"
             : "border-zinc-200 bg-white text-zinc-900 shadow-none hover:bg-gray-100",
       )}
-      role="status"
       aria-label={t("room.participantsAria", { a: collabParticipants, b: maxRoomParticipants })}
       title={t("room.participantsTitle")}
     >
@@ -387,7 +345,8 @@ export default function StudioConsole({
         <span className={dark ? "text-zinc-500" : ivory ? "text-stone-400" : "text-zinc-400"}>/</span>
         {maxRoomParticipants}
       </span>
-    </div>
+    </button>
+    </InviteMenu>
   );
 
   const myBoardLongTimerRef = useRef<number | null>(null);
@@ -456,11 +415,8 @@ export default function StudioConsole({
   );
 
   const [saveNameOpen, setSaveNameOpen] = useState(false);
-  const [saveCopy, setSaveCopy] = useState(false);
-  const [qrCode, setQrCode] = useState<{ invite: string; data: string } | null>(null);
   const [workName, setWorkName] = useState(defaultWorkName);
   const popoverId = useId();
-  const sharePanelTitleId = useId();
   const saveGroupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -485,52 +441,51 @@ export default function StudioConsole({
     return () => document.removeEventListener("mousedown", onDown);
   }, [saveNameOpen]);
 
-  const handleMainSaveClick = (copy = false) => {
-    if (isSavingToDrawings) {
+  const handleMainSaveClick = () => {
+    if (roomRole!=="owner"||isSavingToDrawings) {
       return;
     }
-    setSaveCopy(copy);
-    setWorkName(copy ? `${defaultWorkName} — ${t("action.copySuffix")}`.slice(0, 120) : defaultWorkName);
+    setWorkName(defaultWorkName);
     setSaveNameOpen(true);
   };
 
   const handleConfirmSave = () => {
+    if(roomRole!=="owner")return;
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
-    void Promise.resolve(onSaveToDatabase(name, saveCopy));
-  };
-
-  const buildRoomInviteUrl = (): string | null => {
-    if (typeof window === "undefined") {
-      return null;
-    }
-    const room = collabRoomId?.trim();
-    if (!room) {
-      return null;
-    }
-    const u = new URL(`${window.location.origin}/room/${encodeURIComponent(room)}`);
-    const cur = new URL(window.location.href);
-    const docId = cur.searchParams.get("id") ?? cur.searchParams.get("drawing");
-    if (docId?.trim()) {
-      u.searchParams.set("id", docId.trim());
-    }
-    return u.toString();
-  };
-
-  const isValidRoomInviteUrl = (url: string): boolean => {
-    try {
-      const u = new URL(url);
-      const pathRoom = u.pathname.startsWith("/room/") ? decodeURIComponent(u.pathname.slice(6)) : "";
-      return Boolean(pathRoom && pathRoom === collabRoomId.trim());
-    } catch {
-      return false;
-    }
+    void Promise.resolve(onSaveToDatabase(name));
   };
 
   const [refreshErrorFlash, setRefreshErrorFlash] = useState(false);
   const [saveSuccessFlash, setSaveSuccessFlash] = useState(false);
   const [sharePanelOpen, setSharePanelOpen] = useState(false);
+  const [fileAction,setFileAction]=useState<{format:DocumentFileFormat;mode:"download"|"share";file:File|null;busy:boolean;error:boolean}|null>(null);
+  const fileRequest=useRef(0);
+  const closeFileAction=()=>{fileRequest.current++;setFileAction(null);};
+  const openFileAction=async(format:DocumentFileFormat,mode:"download"|"share")=>{
+    const request=++fileRequest.current;setFileAction({format,mode,file:null,busy:true,error:false});
+    try{const file=await onPrepareFile(format);if(fileRequest.current===request)setFileAction({format,mode,file,busy:false,error:false});}
+    catch(e){console.warn("File preparation failed",e);if(fileRequest.current===request)setFileAction({format,mode,file:null,busy:false,error:true});}
+  };
   const [navMoreOpen, setNavMoreOpen] = useState(false);
+  const [updateStatus,setUpdateStatus]=useState<"idle"|"checking"|"current"|"offline"|"saving"|"failed"|"saveFailed">("idle");
+  const updateInFlight=useRef(false);
+  const runAppUpdate=async()=>{
+    if(updateInFlight.current||isSavingToDrawings||isProcessing)return;
+    if(!navigator.onLine){setUpdateStatus("offline");return;}
+    updateInFlight.current=true;setUpdateStatus("checking");
+    try{
+      const result=await checkAppVersion();
+      if(result==="current"){setUpdateStatus("current");return;}
+      if(!window.confirm(t(roomRole==="owner"?"update.confirm":"update.guestConfirm"))){setUpdateStatus("idle");return;}
+      setUpdateStatus("saving");
+      try{await onPrepareUpdate();}
+      catch(error){console.warn("Update cancelled: local document backup failed",error);setUpdateStatus("saveFailed");return;}
+      await refreshAppWorker();
+      window.location.reload();
+    }catch(error){console.warn("App version check failed",error);setUpdateStatus("failed");}
+    finally{updateInFlight.current=false;}
+  };
   const [navMorePos, setNavMorePos] = useState<{ top: number; left: number } | null>(null);
   const navMoreAnchorRef = useRef<HTMLElement | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -705,83 +660,6 @@ export default function StudioConsole({
     return () => document.removeEventListener("keydown", onKey);
   }, [navMoreOpen, closeNavMore]);
 
-  useEffect(() => {
-    if (!sharePanelOpen) {
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSharePanelOpen(false);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [sharePanelOpen]);
-
-  const copyRoomIdToClipboard = async () => {
-    const id = collabRoomId?.trim();
-    if (!id) {
-      flashRefreshError();
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(id);
-    } catch {
-      flashRefreshError();
-    }
-  };
-
-  const copyInviteUrlToClipboard = async () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      flashRefreshError();
-    }
-  };
-
-  /** Системное меню «Поделиться» (файл доски + текст), если доступно. */
-  const runSystemShare = async () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return false;
-    }
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({ url });
-        return true;
-      } catch (e) {
-        const name = e instanceof DOMException ? e.name : (e as Error)?.name;
-        if (name === "AbortError") {
-          return true;
-        }
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      return true;
-    } catch {
-      flashRefreshError();
-      return false;
-    }
-  };
-
-  const openEmailInvite = () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return;
-    }
-    const subject = encodeURIComponent(t("share.subject"));
-    const body = encodeURIComponent(t("share.joinText",{url}));
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
-  };
-
   const isTextActive = activeTool === "text" && !isImageDeleteMode;
   const styleEnabled = !isImageDeleteMode && activeTool !== "eraser" && activeTool !== "pan";
   const activeColor = isTextActive ? textColor : pencilColor;
@@ -945,7 +823,7 @@ export default function StudioConsole({
 
   return (
     <>
-      {floatingMainTools}
+      {roomRole!=="viewer"&&floatingMainTools}
       <div className="fixed inset-x-0 top-0 z-[70] sm:hidden">
         <div
           className={cn(
@@ -1192,16 +1070,25 @@ export default function StudioConsole({
               <CircleAlert className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
               <span>{t("action.privacy")}</span>
             </Link>
+            <Link href="/terms" role="menuitem" onClick={closeNavMore} className={navMoreRowLink}><List className="h-4 w-4 shrink-0" strokeWidth={ICON}/><span>{t("terms.title")}</span></Link>
+            <button type="button" role="menuitem" className={cn(navMoreRow,"disabled:opacity-50")}
+              disabled={isProcessing||isSavingToDrawings||updateStatus==="checking"||updateStatus==="saving"}
+              onClick={()=>void runAppUpdate()}>
+              <RefreshCw className={cn("h-4 w-4 shrink-0", (updateStatus==="checking"||updateStatus==="saving")&&"animate-spin")} strokeWidth={ICON} aria-hidden/>
+              <span>{t("update.action")}</span>
+            </button>
+            {updateStatus!=="idle"&&<p role="status" data-testid="app-update-status" className="px-2 py-1 text-xs opacity-80">{t("update."+updateStatus)}</p>}
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
 
 
+            {roomRole==="owner"?<>
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
                 type="button"
-                onClick={() => handleMainSaveClick(false)}
+                onClick={handleMainSaveClick}
                 disabled={isSavingToDrawings}
                 className={cn(
-                  saveMenuRowClass(saveNameOpen && !saveCopy),
+                  saveMenuRowClass(saveNameOpen),
                   saveSuccessFlash &&
                     !isSavingToDrawings &&
                     (dark
@@ -1221,11 +1108,6 @@ export default function StudioConsole({
                   <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 )}
                 <span>{t("action.save")}</span>
-              </button>
-              <button type="button" role="menuitem" disabled={isSavingToDrawings}
-                className={saveMenuRowClass(saveNameOpen && saveCopy)} onClick={() => handleMainSaveClick(true)}>
-                <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
-                <span>{t("action.saveCopy")}</span>
               </button>
               {saveNameOpen && !isSavingToDrawings ? (
                 <div
@@ -1276,7 +1158,7 @@ export default function StudioConsole({
                 aria-label={t("export.png")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("png"));
+                  void openFileAction("png","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
@@ -1290,7 +1172,7 @@ export default function StudioConsole({
                 aria-label={t("export.jpg")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("jpeg"));
+                  void openFileAction("jpeg","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
@@ -1304,21 +1186,14 @@ export default function StudioConsole({
                 aria-label={t("export.pdf")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("pdf"));
+                  void openFileAction("pdf","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("export.pdf")}</span>
               </button>
-              {(["pdf-a4", "pdf-a3"] as const).map(format => (
-                <button key={format} type="button" role="menuitem" className={navMoreRow}
-                  onClick={() => { closeNavMore(); void onExportBoard(format); }}>
-                  <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
-                  <span>{t(`export.${format}`)}</span>
-                </button>
-              ))}
               <button type="button" role="menuitem" className={navMoreRow}
-                onClick={() => { closeNavMore(); void onExportProject(); }}>
+                onClick={() => { closeNavMore(); void openFileAction("myboard","download"); }}>
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("project.export")}</span>
               </button>
@@ -1326,138 +1201,15 @@ export default function StudioConsole({
                 onClick={() => { closeNavMore(); onImportProject(); }}>
                 <span>{t("project.import")}</span>
               </button>
-              <button type="button" role="menuitem" className={navMoreRow}
-                onClick={() => { closeNavMore(); onImportPdf(); }}>
-                <span>{t("project.importPdf")}</span>
-              </button>
-              <button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow, "disabled:opacity-40")}
-                onClick={() => { closeNavMore(); onRedo(); }}>
-                <span>{t("nav.redo")}</span>
-              </button>
-            </div>
+            </div></>:<p className="px-2 py-2 text-xs opacity-75">{t("invite.ownerSave")}</p>}
+            {roomRole!=="viewer"&&<button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow,"disabled:opacity-40")} onClick={()=>{closeNavMore();onRedo();}}>{t("nav.redo")}</button>}
           </div>
         </div>
       ) : null}
 
-      {sharePanelOpen ? (
-        <div
-          className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-          role="presentation"
-        >
-          <button
-            type="button"
-            className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]"
-            aria-label={t("dialog.closeBg")}
-            onClick={() => setSharePanelOpen(false)}
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={sharePanelTitleId}
-            className={shareDialogSurface}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <h2 id={sharePanelTitleId} className={cn("text-lg font-semibold", shareDialogTitle)}>
-                {t("share.title")}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSharePanelOpen(false)}
-                className={shareCloseBtn}
-                title={t("dialog.close")}
-                aria-label={t("dialog.close")}
-              >
-                <X className="h-4 w-4" strokeWidth={ICON} aria-hidden />
-              </button>
-            </div>
-            <p className={cn("mt-1 text-sm", shareDialogMuted)}>{t("share.body")}</p>
+      {sharePanelOpen&&<AppShareDialog dark={dark} ivory={ivory} onClose={()=>setSharePanelOpen(false)}/>}
 
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className={cn("text-xs font-medium", shareFieldLabel)}>{t("share.roomLabel")}</p>
-                <p className={cn("mt-1 break-all font-mono text-sm", shareMono)}>{collabRoomId}</p>
-                <button
-                  type="button"
-                  onClick={() => void copyRoomIdToClipboard()}
-                  className={shareCopyBtn}
-                >
-                  {t("share.copyRoom")}
-                </button>
-              </div>
-              <div>
-                <p className={cn("text-xs font-medium", shareFieldLabel)}>{t("share.inviteLabel")}</p>
-                <p
-                  className={cn(
-                    "mt-1 max-h-24 overflow-y-auto break-all font-mono text-xs leading-relaxed",
-                    shareMonoSm,
-                  )}
-                >
-                  {buildRoomInviteUrl() ?? "—"}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void copyInviteUrlToClipboard()}
-                  disabled={!buildRoomInviteUrl()}
-                  className={cn(shareCopyBtn, "disabled:cursor-not-allowed disabled:opacity-40")}
-                >
-                  {t("share.copyLink")}
-                </button>
-                <button type="button" className={shareCopyBtn} disabled={!buildRoomInviteUrl()}
-                  onClick={async () => {
-                    const invite = buildRoomInviteUrl();
-                    if (!invite) return;
-                    try {
-                      const { toDataURL } = await import("qrcode");
-                      const data = await toDataURL(invite, { width: 220, margin: 4, errorCorrectionLevel: "M" });
-                      setQrCode({ invite, data });
-                    } catch (err) {
-                      console.warn("QR generation failed", err);
-                      onBackgroundNetworkError?.();
-                    }
-                  }}>{t("share.qr")}</button>
-                {qrCode?.invite === buildRoomInviteUrl() && qrCode ? (
-                  <img src={qrCode.data} alt={t("share.qr")} width={220} height={220} className="mx-auto mt-2 max-w-full rounded bg-white" />
-                ) : null}
-
-              </div>
-            </div>
-
-            {roomFull ? (
-              <p
-                className={cn(
-                  "mt-3 text-xs font-medium",
-                  dark ? "text-amber-300" : ivory ? "text-amber-800" : "text-amber-700",
-                )}
-              >
-                {t("share.roomFull", { max: maxRoomParticipants })}
-              </p>
-            ) : null}
-
-            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={async () => {
-                  const ok = await runSystemShare();
-                  if (ok) {
-                    setSharePanelOpen(false);
-                  }
-                }}
-                className={shareNativeBtn}
-              >
-                {t("share.native")}
-              </button>
-              <button type="button" onClick={openEmailInvite} className={shareDoneBtn}>
-                Email
-              </button>
-              <button type="button" onClick={() => setSharePanelOpen(false)} className={shareDoneBtn}>
-                {t("share.done")}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
-
+      {fileAction&&<FileActionDialog {...fileAction} onClose={closeFileAction} dark={dark} ivory={ivory}/>}
       <input
         ref={fileInputRef}
         type="file"
