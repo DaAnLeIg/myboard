@@ -2,6 +2,7 @@
 
 import { Suspense, useEffect, useState } from "react";
 import { newOwnedRoom,getRoomRole,rememberOwnedRoom,parseGuestRole,ROOM_ACCESS_PARAM,type RoomRole } from "../../utils/roomAccess";
+import { INVITE_PARAM,parseInviteId } from "../../utils/invitationPresence";
 import { getDrawingById } from "../../utils/drawingsApi";
 import { useSearchParams, useRouter } from "next/navigation";
 import Canvas from "../../components/Canvas";
@@ -13,13 +14,15 @@ function HomeContent() {
   const room = searchParams.get("room") ?? "";
   const router = useRouter();
   const access=searchParams.get(ROOM_ACCESS_PARAM);
+  const inviteId=parseInviteId(searchParams.get(INVITE_PARAM));
   const [resolved,setResolved]=useState<{key:string;role:RoomRole}|null>(null);
-  const accessKey=room+":"+String(access)+":"+String(selectedDrawingId);
+  const accessKey=room+":"+String(access)+":"+String(selectedDrawingId)+":"+String(inviteId);
   useEffect(() => {
     if (room) return;
     const query = new URLSearchParams(searchParams.toString());
     query.set("room", newOwnedRoom());
     query.delete(ROOM_ACCESS_PARAM);
+    query.delete(INVITE_PARAM);
     router.replace(`/?${query.toString()}`);
   }, [room, router, searchParams]);
   useEffect(()=>{
@@ -38,7 +41,7 @@ function HomeContent() {
   },[room,access,selectedDrawingId,accessKey]);
   if(!room||resolved?.key!==accessKey)return <LoadingPage/>;
   const ownId=resolved.role==="owner"?selectedDrawingId:null;
-  return <Canvas key={`${ownId??""}:${room}:${resolved.role}`} selectedDrawingId={ownId} roomRole={resolved.role} />;
+  return <Canvas key={`${ownId??""}:${room}:${resolved.role}:${inviteId??""}`} selectedDrawingId={ownId} roomRole={resolved.role} inviteId={resolved.role==="owner"?undefined:inviteId} />;
 }
 
 export default function Home() {

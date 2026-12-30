@@ -29,8 +29,9 @@ export function getRoomRole(room:string,access:string|null):RoomRole{
   if(typeof window==="undefined")return "viewer";
   try{return roleForRoom(room,access,localStorage);}catch{return parseGuestRole(access)??"viewer";}
 }
-export function buildInviteUrl(origin:string,room:string,role:GuestRole):string{
+export function buildInviteUrl(origin:string,room:string,role:GuestRole,inviteId?:string):string{
   const url=new URL("/room/"+encodeURIComponent(room),origin);
   url.searchParams.set(ROOM_ACCESS_PARAM,role);
+  if(inviteId)url.searchParams.set("invite",inviteId);
   return url.toString();
 }

@@ -28,6 +28,7 @@ import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
 import { InviteMenu } from "./InviteMenu";
+import type {RoomPresence} from "../utils/invitationPresence";
 import {FileActionDialog,DOCUMENT_FILE_FORMATS,FORMAT_LABEL,type DocumentFileFormat} from "./FileActionDialog";
 import { checkAppVersion,refreshAppWorker } from "../utils/appVersion";
 import { buildInviteUrl,type RoomRole } from "../utils/roomAccess";
@@ -89,6 +90,7 @@ type StudioConsoleProps = {
   textColor: string;
   collabRoomId: string;
   collabParticipants: number;
+  collabPresence:RoomPresence[];
   roomFull: boolean;
   maxRoomParticipants: number;
   fileInputRef: RefObject<HTMLInputElement | null>;
@@ -138,6 +140,7 @@ export default function StudioConsole({
   textColor,
   collabRoomId,
   collabParticipants,
+  collabPresence,
   roomFull,
   maxRoomParticipants,
   fileInputRef,
@@ -371,7 +374,7 @@ export default function StudioConsole({
 
   /** Участники: те же плоскости, что на неактивных пунктах навигации, без тени; как плотный chip рядом с квадратными кнопками. */
   const participantStatusPill = (
-    <InviteMenu room={collabRoomId} role={roomRole} dark={dark} ivory={ivory}>
+    <InviteMenu room={collabRoomId} role={roomRole} presence={collabPresence} dark={dark} ivory={ivory}>
     <button type="button"
       className={cn(
         "inline-flex h-9 min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition",

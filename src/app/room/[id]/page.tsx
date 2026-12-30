@@ -4,6 +4,7 @@ import { Suspense, useEffect, useMemo } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { LoadingPage } from "../../../../components/LoadingPage";
 import { useLocale } from "../../../../contexts/LocaleContext";
+import { INVITE_PARAM,parseInviteId } from "../../../../utils/invitationPresence";
 import { parseGuestRole, ROOM_ACCESS_PARAM } from "../../../../utils/roomAccess";
 
 function RoomDeepLink() {
@@ -14,13 +15,14 @@ function RoomDeepLink() {
   const searchParams = useSearchParams();
   const drawingId = searchParams.get("id") ?? searchParams.get("drawing");
   const access=parseGuestRole(searchParams.get(ROOM_ACCESS_PARAM));
+  const inviteId=parseInviteId(searchParams.get(INVITE_PARAM));
   const webUrl = useMemo(() => {
     if (!roomId) return "/";
     const q = new URLSearchParams({ room: roomId });
-    if(access)q.set(ROOM_ACCESS_PARAM,access);
+    if(access){q.set(ROOM_ACCESS_PARAM,access);if(inviteId)q.set(INVITE_PARAM,inviteId);}
     else if(drawingId)q.set("id",drawingId);
     return `/?${q.toString()}`;
-  }, [drawingId, roomId, access]);
+  }, [drawingId, roomId, access,inviteId]);
 
   useEffect(() => {
     router.replace(webUrl);

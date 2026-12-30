@@ -14,6 +14,7 @@ import { supabase } from "../utils/supabaseClient";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import type { RoomRole } from "../utils/roomAccess";
+import {normalizePresence,type RoomPresence} from "../utils/invitationPresence";
 
 const BROADCAST_ADD_OBJECT = "collab-object-add";
 const BROADCAST_REMOVE_OBJECT = "collab-object-remove";
@@ -539,6 +540,7 @@ export function removeObjectByCollabId(
 export type UseRoomCollabInput = {
   enabled: boolean;
   role:RoomRole;
+  inviteId?:string;
   canvasesReady: boolean;
   isRestoringRef: React.MutableRefObject<boolean>;
   imgCanvasRef: React.RefObject<Canvas | null>;
@@ -553,6 +555,7 @@ export type UseRoomCollabInput = {
 export function useRoomCollaboration({
   enabled,
   role,
+  inviteId,
   canvasesReady,
   isRestoringRef,
   imgCanvasRef,
@@ -569,6 +572,7 @@ export function useRoomCollaboration({
   const [roomFull, setRoomFull] = useState(false);
   const [cursors, setCursors] = useState<RemoteCursor[]>([]);
   const [participants, setParticipants] = useState(0);
+  const [presence,setPresence]=useState<RoomPresence[]>([]);
   const lastCursorAtRef = useRef(0);
   const roomFullRef = useRef(false);
   roomFullRef.current = roomFull;
@@ -688,8 +692,11 @@ export function useRoomCollaboration({
     channel
       .on("presence", { event: "sync" }, () => {
         const st = channel.presenceState() as Record<string, unknown[]>;
-        const n = Object.keys(st).length;
+        if(!active)return;
+        const membersNow=normalizePresence(st);
+        const n=membersNow.length;
         setParticipants(n);
+        setPresence(membersNow.filter(p=>p.clientId!==clientIdRef.current));
         if (n > MAX_ROOM_PARTICIPANTS) {
           const members = Object.values(st).flat() as {clientId?: string; at?: string}[];
           members.sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
@@ -1086,6 +1093,8 @@ export function useRoomCollaboration({
 
     let catchupTimer: ReturnType<typeof setTimeout> | undefined;
     channel.subscribe((status: string) => {
+      if(!active)return;
+      if(status==="CLOSED"||status==="CHANNEL_ERROR"||status==="TIMED_OUT"){setPresence([]);setParticipants(0);}
       if (status === "SUBSCRIBED") {
         void (async () => {
           const n0 = Object.keys(channel.presenceState()).length;
@@ -1099,6 +1108,7 @@ export function useRoomCollaboration({
               name: nameRef.current,
               color: colorRef.current,
               role,
+              ...(role!=="owner"&&inviteId?{inviteId}:{}),
               at: new Date().toISOString(),
             });
             clearTimeout(catchupTimer);
@@ -1116,6 +1126,8 @@ export function useRoomCollaboration({
 
     return () => {
       active = false;
+      setPresence([]);
+      setParticipants(0);
       clearTimeout(catchupTimer);
       clearInterval(iv);
       if (textModTimer.current) {
@@ -1138,7 +1150,7 @@ export function useRoomCollaboration({
       drawC.off("object:removed", onDrawLayerRemoved);
       void supabase.removeChannel(channel);
     };
-  }, [enabled, role, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
+  }, [enabled, role, inviteId, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
 
   return {
     roomId,
@@ -1146,5 +1158,6 @@ export function useRoomCollaboration({
     roomFull,
     cursors,
     participants: Math.max(participants, 1),
+    presence,
   };
 }

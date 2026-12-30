@@ -135,11 +135,12 @@ function findFontSizeApplyRange(
 type CanvasProps = {
   selectedDrawingId?: string | null;
   roomRole: RoomRole;
+  inviteId?:string;
 };
 
 type EditableTextObject = fabric.IText | fabric.Textbox;
 
-export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProps) {
+export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: CanvasProps) {
   const isOwner=roomRole==="owner",canEdit=roomRole!=="viewer";
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const documentViewportRef = useRef<HTMLDivElement | null>(null);
@@ -220,10 +221,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
   const redoStackRef = useRef<CanvasSnapshot[]>([]);
   const suppressHistoryUntilRef = useRef(0);
 
-  const { roomId: collabRoomId, roomFull, cursors, participants: collabParticipants } =
+  const { roomId: collabRoomId, roomFull, cursors, participants: collabParticipants,presence:collabPresence } =
     useRoomCollaboration({
       enabled: true,
       role:roomRole,
+      inviteId,
       canvasesReady,
       isRestoringRef: isLoadingDrawingRef,
       imgCanvasRef,
@@ -1771,6 +1773,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
         onTextFont={handleTextFontChange}
         collabRoomId={collabRoomId}
         collabParticipants={collabParticipants}
+        collabPresence={collabPresence}
         roomFull={roomFull}
         maxRoomParticipants={MAX_ROOM_PARTICIPANTS}
         fileInputRef={fileInputRef}
