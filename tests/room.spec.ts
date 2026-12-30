@@ -155,3 +155,52 @@ test("mobile language picker stays visible, translates navigation and privacy, a
   await expect(page.locator("html")).toHaveAttribute("lang","he");
   await context.close();
 });
+
+test("participant counter offers invitation channels and separates viewer, editor, owner controls",async({browser})=>{
+  const owner=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+  const page=await owner.newPage();
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,"clipboard",{configurable:true,value:{writeText:async(s:string)=>sessionStorage.setItem("qa-invite",s)}});
+    window.open=((url?:string|URL)=>{sessionStorage.setItem("qa-open",String(url));return null;}) as typeof window.open;
+  });
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  await page.getByRole("button",{name:/Users online:/}).click();
+  const dialog=page.getByRole("dialog");
+  await expect(dialog.getByText("Invite users",{exact:true})).toBeVisible();
+  for(const channel of ["WhatsApp","Instagram","Facebook","Email","Telegram"])await expect(dialog.getByRole("button",{name:channel,exact:true})).toBeVisible();
+  await dialog.getByRole("radio",{name:"View only"}).check();
+  await dialog.getByRole("button",{name:"Copy link",exact:true}).click();
+  const viewerUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
+  expect(viewerUrl).toMatch(/\/room\/[\da-f-]+\?access=viewer$/);
+  await dialog.getByRole("button",{name:"WhatsApp",exact:true}).click();
+  expect(await page.evaluate(()=>sessionStorage.getItem("qa-open"))).toContain("https://wa.me/?text=");
+  await dialog.getByRole("radio",{name:"Can edit"}).check();
+  await dialog.getByRole("button",{name:"Copy link",exact:true}).click();
+  const editorUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
+  expect(editorUrl).toMatch(/\?access=editor$/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await expect(page.getByRole("button",{name:"Save to cloud: set title"})).toBeVisible();
+  for(const [role,url] of [["viewer",viewerUrl],["editor",editorUrl]] as const){
+    if(!url)throw Error("Missing invite");
+    const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+    const guest=await ctx.newPage();
+    await guest.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+    await guest.goto(url);
+    await expect(guest).toHaveURL(new RegExp("access="+role));
+    await expect(guest.locator("canvas.upper-canvas")).toHaveCount(3);
+    await expect(guest.getByTestId("read-only-board")).toHaveCount(role==="viewer"?1:0);
+    await expect(guest.getByRole("toolbar")).toHaveCount(role==="viewer"?0:1);
+    await guest.getByRole("button",{name:/Users online:/}).click();
+    await expect(guest.getByRole("dialog").getByText("You joined as a guest.")).toBeVisible();
+    await expect(guest.getByRole("button",{name:"WhatsApp",exact:true})).toHaveCount(0);
+    await guest.keyboard.press("Escape");
+    await guest.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+    await expect(guest.getByRole("button",{name:"Save to cloud: set title"})).toHaveCount(0);
+    await expect(guest.getByText("Only the owner saves the document.",{exact:true})).toBeVisible();
+    await ctx.close();
+  }
+  await owner.close();
+});
