@@ -279,13 +279,13 @@ test("save stays in app library; downloads choose a destination and app sharing 
   await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
   await page.getByRole("menuitem",{name:"Share",exact:true}).click();
   const appShare=page.getByRole("dialog",{name:"Share MyBoard"});
-  await expect(appShare.getByRole("textbox",{name:"App link"})).toHaveValue("https://myboard-fawn.vercel.app/");
+  await expect(appShare.getByRole("textbox",{name:"App link"})).toHaveValue("https://myboard-git-myboard-invitations-daanleigs-projects.vercel.app/");
   await expect(appShare.getByRole("button",{name:"PDF",exact:true})).toHaveCount(0);
   for(const name of ["WhatsApp","Telegram","Facebook","Instagram","Email","More sharing options"])await expect(appShare.getByRole("button",{name,exact:true})).toBeVisible();
   await page.evaluate(()=>{window.open=((url?:string|URL)=>{sessionStorage.setItem("app-share-url",String(url));return null;}) as typeof window.open;});
   await appShare.getByRole("button",{name:"WhatsApp",exact:true}).click();
   const target=await page.evaluate(()=>sessionStorage.getItem("app-share-url"));
-  expect(decodeURIComponent(target??"")).toContain("https://myboard-fawn.vercel.app/");
+  expect(decodeURIComponent(target??"")).toContain("https://myboard-git-myboard-invitations-daanleigs-projects.vercel.app/");
   expect(decodeURIComponent(target??"")).not.toMatch(/room=|access=|invite=|\/room\//);
   await ctx.close();
 });

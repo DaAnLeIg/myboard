@@ -4,9 +4,9 @@ import {MessageCircle,Camera,Users,Mail,Send,Copy,Share2,X} from "lucide-react";
 import {useLocale} from "../contexts/LocaleContext";
 import {cn} from "../utils/cn";
 
-// The public app landing page, not a protected preview or document URL.
+// Stable address of the current test branch; switch to the production address only after release.
 // Do not include the current room, document id, invite token or access role.
-export const PUBLIC_APP_URL="https://myboard-fawn.vercel.app/";
+export const PUBLIC_APP_URL="https://myboard-git-myboard-invitations-daanleigs-projects.vercel.app/";
 export function AppShareDialog({dark,ivory,onClose}:{dark:boolean;ivory:boolean;onClose:()=>void}){
   const {t}=useLocale();
   const titleId=useId(),closeRef=useRef(onClose);closeRef.current=onClose;
