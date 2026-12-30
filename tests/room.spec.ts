@@ -17,14 +17,14 @@ test("independent home visits generate distinct room identifiers", async ({ brow
   await a.close(); await b.close();
 });
 
-test("share dialog generates an invitation QR locally", async ({ page }) => {
+test("app share dialog generates an app QR locally", async ({ page }) => {
   await page.route("https://example.supabase.co/**", route => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
   await page.goto("/");
   await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
   await page.getByRole("button", { name: "More: share, privacy, save, download" }).click();
   await page.getByRole("menuitem", { name: "Share", exact: true }).click();
-  await page.getByRole("button", { name: "Invitation QR code" }).click();
-  await expect(page.getByRole("img", { name: "Invitation QR code" })).toHaveAttribute("src", /^data:image\/png;base64,/);
+  await page.getByRole("button", { name: "App QR code" }).click();
+  await expect(page.getByRole("img", { name: "App QR code" })).toHaveAttribute("src", /^data:image\/png;base64,/);
 });
 test("editable project import opens a separate local room", async ({ page }) => {
   await page.route("https://example.supabase.co/**", route => route.fulfill({ status: 200, contentType: "application/json", body: "[]" }));
@@ -248,7 +248,7 @@ test("app update menu checks the build and preserves the owner's draft before re
   await ctx.close();
 });
 
-test("save stays in app library; downloads choose a destination and share chooses format",async({browser})=>{
+test("save stays in app library; downloads choose a destination and app sharing is separate",async({browser})=>{
   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US",serviceWorkers:"block"});
   const page=await ctx.newPage();
   await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
@@ -278,7 +278,14 @@ test("save stays in app library; downloads choose a destination and share choose
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
   await page.getByRole("menuitem",{name:"Share",exact:true}).click();
-  await page.getByRole("dialog").getByRole("button",{name:"PDF",exact:true}).click();
-  await expect(page.getByRole("dialog",{name:"Choose sharing format"}).getByRole("button",{name:"Share file"})).toBeVisible();
+  const appShare=page.getByRole("dialog",{name:"Share MyBoard"});
+  await expect(appShare.getByRole("textbox",{name:"App link"})).toHaveValue("https://myboard-fawn.vercel.app/");
+  await expect(appShare.getByRole("button",{name:"PDF",exact:true})).toHaveCount(0);
+  for(const name of ["WhatsApp","Telegram","Facebook","Instagram","Email","More sharing options"])await expect(appShare.getByRole("button",{name,exact:true})).toBeVisible();
+  await page.evaluate(()=>{window.open=((url?:string|URL)=>{sessionStorage.setItem("app-share-url",String(url));return null;}) as typeof window.open;});
+  await appShare.getByRole("button",{name:"WhatsApp",exact:true}).click();
+  const target=await page.evaluate(()=>sessionStorage.getItem("app-share-url"));
+  expect(decodeURIComponent(target??"")).toContain("https://myboard-fawn.vercel.app/");
+  expect(decodeURIComponent(target??"")).not.toMatch(/room=|access=|invite=|\/room\//);
   await ctx.close();
 });

@@ -19,7 +19,6 @@ import {
   Trash2,
   Type,
   Undo2,
-  X,
   GripHorizontal,
   Move,
   RefreshCw,
@@ -29,9 +28,10 @@ import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
 import { InviteMenu } from "./InviteMenu";
 import type {RoomPresence} from "../utils/invitationPresence";
-import {FileActionDialog,DOCUMENT_FILE_FORMATS,FORMAT_LABEL,type DocumentFileFormat} from "./FileActionDialog";
+import {FileActionDialog,type DocumentFileFormat} from "./FileActionDialog";
+import { AppShareDialog } from "./AppShareDialog";
 import { checkAppVersion,refreshAppWorker } from "../utils/appVersion";
-import { buildInviteUrl,type RoomRole } from "../utils/roomAccess";
+import type { RoomRole } from "../utils/roomAccess";
 import { cn } from "../utils/cn";
 import { ROOM_PARAM } from "../hooks/useCollaboration";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -325,54 +325,6 @@ export default function StudioConsole({
         ? "border-stone-600 bg-stone-800 text-[#f4efe4] hover:bg-stone-700"
         : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
   );
-  const shareDialogSurface = cn(
-    "relative z-[1] w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl border p-5 shadow-2xl",
-    dark
-      ? "border-zinc-600 bg-zinc-800"
-      : ivory
-        ? "border-stone-300 bg-[#f4efe4]"
-        : "border-zinc-200 bg-white",
-  );
-  const shareDialogTitle = dark ? "text-zinc-100" : ivory ? "text-stone-900" : "text-zinc-900";
-  const shareDialogMuted = dark ? "text-zinc-400" : ivory ? "text-stone-600" : "text-zinc-500";
-  const shareDialogBody = dark ? "text-zinc-300" : ivory ? "text-stone-800" : "text-zinc-700";
-  const shareCloseBtn = cn(
-    "flex h-9 w-9 shrink-0 items-center justify-center rounded-full transition",
-    dark
-      ? "text-zinc-400 hover:bg-zinc-700 hover:text-zinc-100"
-      : ivory
-        ? "text-stone-500 hover:bg-[#e8e4d4] hover:text-stone-900"
-        : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900",
-  );
-  const shareFieldLabel = dark ? "text-zinc-400" : ivory ? "text-stone-600" : "text-zinc-500";
-  const shareMono = dark ? "text-zinc-200" : ivory ? "text-stone-900" : "text-zinc-900";
-  const shareMonoSm = dark ? "text-zinc-400" : ivory ? "text-stone-700" : "text-zinc-700";
-  const shareCopyBtn = cn(
-    "mt-2 w-full rounded-lg border py-2 text-sm font-medium transition",
-    dark
-      ? "border-zinc-500 bg-zinc-700/80 text-zinc-100 hover:bg-zinc-700"
-      : ivory
-        ? "border-stone-400 bg-[#e8e4d4] text-stone-900 hover:bg-[#ddd8c8]"
-        : "border-zinc-300 bg-zinc-50 text-zinc-800 hover:bg-zinc-100",
-  );
-  const shareNativeBtn = cn(
-    "inline-flex w-full items-center justify-center rounded-lg border px-4 py-2.5 text-sm font-medium transition sm:w-auto",
-    dark
-      ? "border-zinc-200 bg-zinc-200 text-zinc-900 hover:bg-zinc-100"
-      : ivory
-        ? "border-stone-700 bg-stone-800 text-[#f4efe4] hover:bg-stone-700"
-        : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
-  );
-  const shareDoneBtn = cn(
-    "inline-flex w-full items-center justify-center rounded-lg border px-4 py-2.5 text-sm font-medium transition sm:w-auto",
-    dark
-      ? "border-zinc-500 bg-zinc-700/50 text-zinc-100 hover:bg-zinc-700"
-      : ivory
-        ? "border-stone-300 bg-[#e8e4d4] text-stone-900 hover:bg-[#ddd8c8]"
-        : "border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50",
-  );
-
-  /** Участники: те же плоскости, что на неактивных пунктах навигации, без тени; как плотный chip рядом с квадратными кнопками. */
   const participantStatusPill = (
     <InviteMenu room={collabRoomId} role={roomRole} presence={collabPresence} dark={dark} ivory={ivory}>
     <button type="button"
@@ -463,10 +415,8 @@ export default function StudioConsole({
   );
 
   const [saveNameOpen, setSaveNameOpen] = useState(false);
-  const [qrCode, setQrCode] = useState<{ invite: string; data: string } | null>(null);
   const [workName, setWorkName] = useState(defaultWorkName);
   const popoverId = useId();
-  const sharePanelTitleId = useId();
   const saveGroupRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -504,28 +454,6 @@ export default function StudioConsole({
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
     void Promise.resolve(onSaveToDatabase(name));
-  };
-
-  const buildRoomInviteUrl = (): string | null => {
-    if (typeof window === "undefined") {
-      return null;
-    }
-    const room = collabRoomId?.trim();
-    if (!room) {
-      return null;
-    }
-    if(roomRole!=="owner")return null;
-    return buildInviteUrl(window.location.origin,room,"editor");
-  };
-
-  const isValidRoomInviteUrl = (url: string): boolean => {
-    try {
-      const u = new URL(url);
-      const pathRoom = u.pathname.startsWith("/room/") ? decodeURIComponent(u.pathname.slice(6)) : "";
-      return Boolean(pathRoom && pathRoom === collabRoomId.trim());
-    } catch {
-      return false;
-    }
   };
 
   const [refreshErrorFlash, setRefreshErrorFlash] = useState(false);
@@ -731,83 +659,6 @@ export default function StudioConsole({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [navMoreOpen, closeNavMore]);
-
-  useEffect(() => {
-    if (!sharePanelOpen) {
-      return;
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setSharePanelOpen(false);
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
-  }, [sharePanelOpen]);
-
-  const copyRoomIdToClipboard = async () => {
-    const id = collabRoomId?.trim();
-    if (!id) {
-      flashRefreshError();
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(id);
-    } catch {
-      flashRefreshError();
-    }
-  };
-
-  const copyInviteUrlToClipboard = async () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-    } catch {
-      flashRefreshError();
-    }
-  };
-
-  /** Системное меню «Поделиться» (файл доски + текст), если доступно. */
-  const runSystemShare = async () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return false;
-    }
-    if (typeof navigator !== "undefined" && navigator.share) {
-      try {
-        await navigator.share({ url });
-        return true;
-      } catch (e) {
-        const name = e instanceof DOMException ? e.name : (e as Error)?.name;
-        if (name === "AbortError") {
-          return true;
-        }
-      }
-    }
-    try {
-      await navigator.clipboard.writeText(url);
-      return true;
-    } catch {
-      flashRefreshError();
-      return false;
-    }
-  };
-
-  const openEmailInvite = () => {
-    const url = buildRoomInviteUrl();
-    if (!url || !isValidRoomInviteUrl(url)) {
-      flashRefreshError();
-      return;
-    }
-    const subject = encodeURIComponent(t("share.subject"));
-    const body = encodeURIComponent(t("share.joinText",{url}));
-    window.location.href = `mailto:?subject=${subject}&body=${body}`;
-  };
 
   const isTextActive = activeTool === "text" && !isImageDeleteMode;
   const styleEnabled = !isImageDeleteMode && activeTool !== "eraser" && activeTool !== "pan";
@@ -1198,7 +1049,7 @@ export default function StudioConsole({
           }}
         >
           <div className="flex flex-col gap-0.5 px-1.5">
-            {roomRole==="owner"&&<button
+            <button
               type="button"
               role="menuitem"
               onClick={() => {
@@ -1209,7 +1060,7 @@ export default function StudioConsole({
             >
               <Share2 className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
               <span>{t("action.share")}</span>
-            </button>}
+            </button>
             <Link
               href="/privacy"
               role="menuitem"
@@ -1356,128 +1207,7 @@ export default function StudioConsole({
         </div>
       ) : null}
 
-      {sharePanelOpen ? (
-        <div
-          className="fixed inset-0 z-[200] flex items-center justify-center p-4"
-          role="presentation"
-        >
-          <button
-            type="button"
-            className="absolute inset-0 cursor-default bg-black/50 backdrop-blur-[2px]"
-            aria-label={t("dialog.closeBg")}
-            onClick={() => setSharePanelOpen(false)}
-          />
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby={sharePanelTitleId}
-            className={shareDialogSurface}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <h2 id={sharePanelTitleId} className={cn("text-lg font-semibold", shareDialogTitle)}>
-                {t("share.title")}
-              </h2>
-              <button
-                type="button"
-                onClick={() => setSharePanelOpen(false)}
-                className={shareCloseBtn}
-                title={t("dialog.close")}
-                aria-label={t("dialog.close")}
-              >
-                <X className="h-4 w-4" strokeWidth={ICON} aria-hidden />
-              </button>
-            </div>
-            <div className="mt-3 space-y-2">
-              <p className={cn("text-sm font-medium",shareDialogTitle)}>{t("file.shareFormat")}</p>
-              <div className="flex flex-wrap gap-2">{DOCUMENT_FILE_FORMATS.map(format=><button key={format} type="button" className={shareDoneBtn} onClick={()=>{setSharePanelOpen(false);void openFileAction(format,"share");}}>{FORMAT_LABEL[format]}</button>)}</div>
-            </div>
-            <p className={cn("mt-3 text-sm", shareDialogMuted)}>{t("share.body")}</p>
-
-            <div className="mt-4 space-y-4">
-              <div>
-                <p className={cn("text-xs font-medium", shareFieldLabel)}>{t("share.roomLabel")}</p>
-                <p className={cn("mt-1 break-all font-mono text-sm", shareMono)}>{collabRoomId}</p>
-                <button
-                  type="button"
-                  onClick={() => void copyRoomIdToClipboard()}
-                  className={shareCopyBtn}
-                >
-                  {t("share.copyRoom")}
-                </button>
-              </div>
-              <div>
-                <p className={cn("text-xs font-medium", shareFieldLabel)}>{t("share.inviteLabel")}</p>
-                <p
-                  className={cn(
-                    "mt-1 max-h-24 overflow-y-auto break-all font-mono text-xs leading-relaxed",
-                    shareMonoSm,
-                  )}
-                >
-                  {buildRoomInviteUrl() ?? "—"}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => void copyInviteUrlToClipboard()}
-                  disabled={!buildRoomInviteUrl()}
-                  className={cn(shareCopyBtn, "disabled:cursor-not-allowed disabled:opacity-40")}
-                >
-                  {t("share.copyLink")}
-                </button>
-                <button type="button" className={shareCopyBtn} disabled={!buildRoomInviteUrl()}
-                  onClick={async () => {
-                    const invite = buildRoomInviteUrl();
-                    if (!invite) return;
-                    try {
-                      const { toDataURL } = await import("qrcode");
-                      const data = await toDataURL(invite, { width: 220, margin: 4, errorCorrectionLevel: "M" });
-                      setQrCode({ invite, data });
-                    } catch (err) {
-                      console.warn("QR generation failed", err);
-                      onBackgroundNetworkError?.();
-                    }
-                  }}>{t("share.qr")}</button>
-                {qrCode?.invite === buildRoomInviteUrl() && qrCode ? (
-                  <img src={qrCode.data} alt={t("share.qr")} width={220} height={220} className="mx-auto mt-2 max-w-full rounded bg-white" />
-                ) : null}
-
-              </div>
-            </div>
-
-            {roomFull ? (
-              <p
-                className={cn(
-                  "mt-3 text-xs font-medium",
-                  dark ? "text-amber-300" : ivory ? "text-amber-800" : "text-amber-700",
-                )}
-              >
-                {t("share.roomFull", { max: maxRoomParticipants })}
-              </p>
-            ) : null}
-
-            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
-              <button
-                type="button"
-                onClick={async () => {
-                  const ok = await runSystemShare();
-                  if (ok) {
-                    setSharePanelOpen(false);
-                  }
-                }}
-                className={shareNativeBtn}
-              >
-                {t("share.native")}
-              </button>
-              <button type="button" onClick={openEmailInvite} className={shareDoneBtn}>
-                Email
-              </button>
-              <button type="button" onClick={() => setSharePanelOpen(false)} className={shareDoneBtn}>
-                {t("share.done")}
-              </button>
-            </div>
-          </div>
-        </div>
-      ) : null}
+      {sharePanelOpen&&<AppShareDialog dark={dark} ivory={ivory} onClose={()=>setSharePanelOpen(false)}/>}
 
       {fileAction&&<FileActionDialog {...fileAction} onClose={closeFileAction} dark={dark} ivory={ivory}/>}
       <input
