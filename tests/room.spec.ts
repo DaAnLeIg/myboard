@@ -254,7 +254,7 @@ test("save stays in app library; downloads choose a destination and share choose
   await expect(page.getByRole("menuitem",{name:"Import PDF to annotate",exact:true})).toHaveCount(0);
   await page.getByRole("button",{name:"Save to app library: set title"}).click();
   await page.getByRole("textbox",{name:"Work title"}).fill("Local save QA");
-  await page.getByRole("button",{name:"Save",exact:true}).last().click();
+  await page.getByRole("button",{name:"Confirm save",exact:true}).click();
   await expect.poll(()=>page.evaluate(async()=>new Promise<string|undefined>((resolve,reject)=>{
     const room=new URL(location.href).searchParams.get("room"),req=indexedDB.open("myboard-local");
     req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const get=db.transaction("canvas_snapshots").objectStore("canvas_snapshots").get("draft:"+room);get.onsuccess=()=>{resolve(get.result?.savedName);db.close();};get.onerror=()=>reject(get.error);};
