@@ -12,6 +12,7 @@ import { decode as decodeMsgPack, encode as encodeMsgPack } from "@msgpack/msgpa
 import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
+import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 
 const BROADCAST_ADD_OBJECT = "collab-object-add";
 const BROADCAST_REMOVE_OBJECT = "collab-object-remove";
@@ -40,6 +41,7 @@ void (function registerCollabId() {
   addCustomProp(IText, FORCE_EDIT_KEY);
   addCustomProp(Textbox, FORCE_EDIT_KEY);
   addCustomProp(Path, COLLAB_ID_KEY);
+  addCustomProp(Path, SHAPE_MODEL_KEY);
 })();
 
 const COLORS = [
@@ -409,7 +411,11 @@ export async function upsertObjectOnCanvas(
       const isPathObj = existing.type === "path" || existing.type === "Path";
       if (incomingPath && isPathObj) {
         const nextPath = (data as { path?: unknown }).path;
+        const model=parseShapeModel(data[SHAPE_MODEL_KEY]);
+        const replacement=Array.isArray(nextPath)&&model?new Path(nextPath as Path["path"]):null;
         existing.set({
+          ...(replacement?{width:replacement.width,height:replacement.height,pathOffset:replacement.pathOffset}:{}),
+          ...(model?{[SHAPE_MODEL_KEY]:JSON.stringify(model)}:{}),
           ...pickTransform(data),
           ...(Array.isArray(nextPath) ? { path: nextPath } : {}),
           fill: (data as { fill?: unknown }).fill,
@@ -418,6 +424,7 @@ export async function upsertObjectOnCanvas(
           globalCompositeOperation: (data as { globalCompositeOperation?: unknown })
             .globalCompositeOperation,
         } as object);
+        existing.setCoords();
         canvas.requestRenderAll();
         return;
       }
@@ -703,7 +710,7 @@ export function useRoomCollaboration({
           for (const object of getCanvas(layer)?.getObjects() ?? []) {
             if (layer === "img" && !getRemoteImageSrc(object)) continue;
             const id = ensureCollabId(object);
-            const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY]) as Record<string, unknown>;
+            const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY, SHAPE_MODEL_KEY]) as Record<string, unknown>;
             data[COLLAB_ID_KEY] = id;
             data[FORCE_EDIT_KEY] = false;
             void channel.send({ type: "broadcast", event: BROADCAST_ADD_OBJECT, payload: packPayload({
@@ -881,6 +888,7 @@ export function useRoomCollaboration({
         strokeLineJoin: o.strokeLineJoin,
         globalCompositeOperation: o.globalCompositeOperation,
         path: pathObj.path,
+        ...(parseShapeModel((o as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY])?{[SHAPE_MODEL_KEY]:(o as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]}:{}),
       };
       d[COLLAB_ID_KEY] = (o as FabricObject & { get: (k: string) => unknown }).get(COLLAB_ID_KEY);
       sendAdd({
@@ -997,7 +1005,7 @@ export function useRoomCollaboration({
         return;
       }
       const now = performance.now();
-      if (now - drawLastSentAtRef.current < DRAW_COORDS_THROTTLE_MS) {
+      if (!parseShapeModel((t as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]) && now - drawLastSentAtRef.current < DRAW_COORDS_THROTTLE_MS) {
         return;
       }
       drawLastSentAtRef.current = now;

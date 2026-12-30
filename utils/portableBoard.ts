@@ -1,4 +1,5 @@
 import type { CanvasSnapshot } from "./drawingsApi";
+import { parseShapeModel, SHAPE_MODEL_KEY } from "./shapeModel";
 
 /** Versioned, self-contained, editable backup; no remote URLs or board identity on import. */
 export const MAX_PROJECT_BYTES = 30 * 1024 * 1024;
@@ -36,6 +37,7 @@ function checkObject(obj: Obj): void {
     if (v !== undefined && (typeof v !== "number" || Math.abs(v) > 32768)) throw new Error("Invalid object geometry");
   }
   if (!TYPES.has(type)) throw new Error("Unsupported object type");
+  if(obj[SHAPE_MODEL_KEY]!==undefined && (type!=="path"||!parseShapeModel(obj[SHAPE_MODEL_KEY])))throw new Error("Invalid shape model");
   if (type === "image" && (typeof obj.src !== "string" || !DATA_IMAGE.test(obj.src))) throw new Error("Image is not embedded");
   if (type !== "image" && obj.src != null) throw new Error("Unexpected source");
   for (const key of ["fill", "stroke", "backgroundColor", "textBackgroundColor", "shadow", "clipPath"]) {

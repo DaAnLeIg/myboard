@@ -27,6 +27,8 @@ import {
 import { freshBoardIdentity, makePortableBoard, validatePortableBoard, projectObjects, MAX_PROJECT_BYTES } from "../utils/portableBoard";
 import { importPdfSnapshot } from "../utils/pdfImport";
 import { shapePath, isShapeTool, type ShapeTool } from "../utils/shapePath";
+import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
+import { ShapeHandles } from "./ShapeHandles";
 import { planPdfPages } from "../utils/pdfPages";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {
@@ -345,7 +347,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
   ): CanvasSnapshot => ({
     imgLayer: imgCanvas.toObject([...SNAPSHOT_IMAGE_PROPS, OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
     textLayer: textCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
-    drawLayer: drawCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    drawLayer: drawCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId", SHAPE_MODEL_KEY]),
     canvasWidth: drawCanvas.getWidth(),
     canvasHeight: drawCanvas.getHeight(),
     savedAt: new Date().toISOString(),
@@ -425,7 +427,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
           : (obj.toObject([
               OBJECT_UPDATED_AT_KEY,
               "mbCollabId",
-              ...(layer === "text" ? [FORCE_EDIT_KEY] : []),
+              ...(layer === "text" ? [FORCE_EDIT_KEY] : layer === "draw" ? [SHAPE_MODEL_KEY] : []),
             ]) as Record<string, unknown>);
 
       const drawingId = canvasObjectsDrawingId;
@@ -1365,6 +1367,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
       const path = new fabric.Path(d, { stroke: pencilColorRef.current, strokeWidth: pencilWidthRef.current,
         fill: "transparent", strokeLineCap: "round", strokeLineJoin: "round",
         selectable: false, evented: false, objectCaching: false });
+      path.set({[SHAPE_MODEL_KEY]:JSON.stringify(makeShapeModel(start.tool,start,pos))} as object);
       drawCanvas.add(path);
       drawCanvas.fire("path:created", { path });
     });
@@ -2364,6 +2367,7 @@ export default function Canvas({ selectedDrawingId = null }: CanvasProps) {
               ref={drawCanvasElementRef}
               className={`absolute inset-0 z-[3] ${isImageDeleteMode ? "pointer-events-none" : "pointer-events-auto"}`}
             />
+            <ShapeHandles canvas={canvasesReady?drawCanvasRef.current:null} enabled={activeTool!=="pan"&&!isImageDeleteMode&&activeTool!=="eraser"&&!roomFull} moveLabel={t("shape.move")} rotateLabel={t("shape.rotate")} />
             <svg ref={shapePreviewSvgRef} className="pointer-events-none absolute inset-0 z-[24] h-full w-full" preserveAspectRatio="none" aria-hidden="true">
               <path ref={shapePreviewPathRef} fill="none" strokeLinecap="round" strokeLinejoin="round" />
             </svg>

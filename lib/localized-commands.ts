@@ -1,5 +1,7 @@
 export const LOCALIZED_COMMANDS = {
   "ru": {
+    "shape.move": "Переместить фигуру",
+    "shape.rotate": "Вращать 3D-фигуру",
     "library.localDraft": "Локальный черновик",
     "library.localDrafts": "Черновики на этом устройстве",
     "library.noCloudWorks": "Нет облачных работ.",
@@ -54,6 +56,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Дата не указана"
   },
   "en": {
+    "shape.move": "Move shape",
+    "shape.rotate": "Rotate 3D shape",
     "library.localDraft": "Local draft",
     "library.localDrafts": "Drafts on this device",
     "library.noCloudWorks": "No cloud works.",
@@ -108,6 +112,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Date not specified"
   },
   "he": {
+    "shape.move": "הזזת צורה",
+    "shape.rotate": "סיבוב צורה תלת־ממדית",
     "library.localDraft": "טיוטה מקומית",
     "library.localDrafts": "טיוטות במכשיר הזה",
     "library.noCloudWorks": "אין עבודות בענן.",
@@ -162,6 +168,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "לא צוין תאריך"
   },
   "ar": {
+    "shape.move": "تحريك الشكل",
+    "shape.rotate": "تدوير الشكل ثلاثي الأبعاد",
     "library.localDraft": "مسودة محلية",
     "library.localDrafts": "مسودات على هذا الجهاز",
     "library.noCloudWorks": "لا توجد أعمال سحابية.",
@@ -216,6 +224,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "لم يُحدد التاريخ"
   },
   "cs": {
+    "shape.move": "Přesunout tvar",
+    "shape.rotate": "Otočit 3D tvar",
     "library.localDraft": "Místní koncept",
     "library.localDrafts": "Koncepty v tomto zařízení",
     "library.noCloudWorks": "Žádné práce v cloudu.",
@@ -270,6 +280,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Datum neuvedeno"
   },
   "es-AR": {
+    "shape.move": "Mover figura",
+    "shape.rotate": "Girar figura 3D",
     "library.localDraft": "Borrador local",
     "library.localDrafts": "Borradores en este dispositivo",
     "library.noCloudWorks": "No hay obras en la nube.",
@@ -324,6 +336,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Fecha no indicada"
   },
   "zh": {
+    "shape.move": "移动图形",
+    "shape.rotate": "旋转三维图形",
     "text.holdSettings": "文字：长按打开设置",
     "text.font": "字体",
     "tools.pan": "移动文档",
@@ -357,6 +371,8 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "未指定日期"
   },
   "ja": {
+    "shape.move": "図形を移動",
+    "shape.rotate": "3D 図形を回転",
     "text.holdSettings": "テキスト：長押しで設定",
     "text.font": "フォント",
     "tools.pan": "ドキュメントを移動",
