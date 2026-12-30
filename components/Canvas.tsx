@@ -1,23 +1,17 @@
 "use client";
 
 import { type ChangeEvent, useCallback, useEffect, useRef, useState } from "react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import * as fabric from "fabric";
-import { supabase } from "../utils/supabaseClient";
 import {
   type CanvasSnapshot,
-  createDrawing,
-  deleteDrawingById,
   getDrawingById,
   getLatestDrawingByRoom,
-  updateDrawing,
 } from "../utils/drawingsApi";
 import {
-  assertImageJsonUsesRemoteSrcOnly,
   getMinDocumentHeightForWidth,
   insertImageFromFile,
   patchImageLayerForLoad,
-  prepareImageLayerForSnapshot,
   SNAPSHOT_IMAGE_PROPS,
 } from "../utils/canvasLogic";
 import {
@@ -30,7 +24,7 @@ import { shapePath, isShapeTool, type ShapeTool } from "../utils/shapePath";
 import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import { ShapeHandles } from "./ShapeHandles";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
-import { planPdfPages } from "../utils/pdfPages";
+import type { DocumentFileFormat } from "./FileActionDialog";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {
   getLocalCanvasSnapshot,
@@ -39,17 +33,12 @@ import {
 import { v4 as uuidv4 } from "uuid";
 import {
   db,
-  pushChanges,
-  pushChangesDebounced,
   fetchCanvasObjectsFromSupabase,
   getLocalCanvasObjectsByDrawingId,
-  reconcileLocalCanvasObjectsFromSnapshot,
   replaceDrawingCanvasObjectsLocal,
-  upsertCanvasObjectLocal,
   upsertProjectLocal,
 } from "../lib/db";
 import { MAX_ROOM_PARTICIPANTS, useRoomCollaboration } from "../hooks/useCollaboration";
-import { useOfflineSync } from "../hooks/useOfflineSync";
 import { cn } from "../utils/cn";
 import { getSmartPosition } from "../utils/textSmartPosition";
 import { useLocale } from "../contexts/LocaleContext";
@@ -58,7 +47,6 @@ import { useSavedWorksRefresh } from "../contexts/SavedWorksRefreshContext";
 import StudioConsole, {
   STUDIO_CONSOLE_HEIGHT_PX,
   STUDIO_CONSOLE_MOBILE_HEADER_PX,
-  type BoardExportFormat,
   type TextSizeOption,
   type TextFontOption,
   type Tool,
@@ -190,7 +178,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
   const recalcDocumentHeightRef = useRef<(() => void) | null>(null);
   const requestSaveRef = useRef<(() => void) | null>(null);
   const saveTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const isSavingRef = useRef(false);
   const isLoadingDrawingRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const activeToolRef = useRef<Tool>("pencil");
@@ -201,15 +188,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
   const textFontFamilyRef = useRef<TextFontOption>("Arial");
   const textColorRef = useRef("#000000");
   const bindITextSizeOnTextChangeRef = useRef<(t: EditableTextObject) => void | null>(null);
-  const pendingImageStorageDeletesRef = useRef<Set<string>>(new Set());
   const networkOpDepthRef = useRef(0);
-  const draftSaveInFlightRef = useRef(false);
-  const previewSaveInFlightRef = useRef(false);
-  const draftRowIdRef = useRef<string | null>(null);
   const draftRoomIdRef = useRef<string | null>(null);
-  const lastDraftSavedAtRef = useRef(0);
-  const lastPreviewSavedAtRef = useRef(0);
-  const didManualSaveRef = useRef(false);
   const [activeTool, setActiveTool] = useState<Tool>("pencil");
   const [pencilColor, setPencilColor] = useState<string>(DEFAULT_PENCIL_COLOR);
   const [pencilWidth, setPencilWidth] = useState<1 | 3 | 5>(DEFAULT_PENCIL_WIDTH);
@@ -234,7 +214,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
   const { inputBcp47, isTextRtl, t } = useLocale();
   const textInputLocaleRef = useRef({ bcp47: inputBcp47, rtl: isTextRtl });
   const { appearance, setAppearance } = useAppearance();
-  const { request: requestSavedWorksRefresh, publishCreated: publishSavedWorkCreated } =
+  const { request: requestSavedWorksRefresh } =
     useSavedWorksRefresh();
   const undoStackRef = useRef<CanvasSnapshot[]>([]);
   const redoStackRef = useRef<CanvasSnapshot[]>([]);
@@ -252,13 +232,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       boardContainerRef,
     });
 
-  const router = useRouter();
   const searchParams = useSearchParams();
   const idFromUrl = searchParams.get("id") ?? searchParams.get("drawing");
   const drawingIdToLoad = isOwner ? selectedDrawingId ?? idFromUrl ?? null : null;
   // The URL's room and saved drawing have separate identities; no global "default".
-  const canvasObjectsDrawingId = drawingIdToLoad ?? `draft:${collabRoomId}`;
-  const localSnapshotId = canvasObjectsDrawingId;
+  const localSnapshotId = `draft:${collabRoomId}`;
 
   useEffect(() => {
     const check = () => setIsMobileViewport(window.matchMedia("(max-width: 639px)").matches);
@@ -325,7 +303,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
 
   useEffect(() => {
     draftRoomIdRef.current = `draft:${collabRoomId}`;
-    draftRowIdRef.current = null;
   }, [collabRoomId]);
 
   const bumpNetworkError = useCallback(() => {
@@ -357,19 +334,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     savedAt: new Date().toISOString(),
   }), []);
 
-  const buildDocumentSnapshot = useCallback(async (
-    imgCanvas: fabric.Canvas, textCanvas: fabric.Canvas, drawCanvas: fabric.Canvas,
-  ) => {
-    // A local copy may contain embedded images. Cloud exports need durable URLs.
-    const local = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
-    await putLocalCanvasSnapshot(localSnapshotId, local, true);
-    if (typeof navigator !== "undefined" && !navigator.onLine) return local;
-    await prepareImageLayerForSnapshot(imgCanvas);
-    const cloud = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
-    assertImageJsonUsesRemoteSrcOnly(cloud.imgLayer as { objects?: unknown[] });
-    return cloud;
-  }, [localSnapshotId, snapshotFromCanvases]);
-
   const markObjectUpdatedAt = (obj: fabric.Object | null | undefined) => {
     if (!obj) {
       return;
@@ -377,99 +341,36 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     obj.set(OBJECT_UPDATED_AT_KEY as keyof fabric.Object, Date.now() as never);
   };
 
-  const persistSnapshotLocally = useCallback(async (
-    snapshot: CanvasSnapshot, opts?: { pendingSync: boolean },
-  ) => {
+  // Embed image pixels in the device copy, without changing the live
+  // collaboration object's source or sending a document to the server.
+  const localImagesRef=useRef(new WeakMap<fabric.FabricImage,{source:string;data:string}>());
+  const embedImages=useCallback((snapshot:CanvasSnapshot,strict=false)=>{
+    const images=imgCanvasRef.current?.getObjects()??[];
+    const objects=projectObjects(snapshot.imgLayer).map((obj,i)=>{
+      const result={...obj};
+      if(typeof result.src==="string"&&/^data:image\/(png|jpeg|gif|webp);base64,/i.test(result.src))return result;
+      const image=images[i];
+      try{
+        if(!(image instanceof fabric.FabricImage)||image.getSrc()!==result.src)throw Error("Image unavailable");
+        const source=image.getSrc(),cached=localImagesRef.current.get(image);
+        if(cached?.source===source){result.src=cached.data;delete result.crossOrigin;return result;}
+        const element=image.getElement(),w=element instanceof HTMLImageElement?element.naturalWidth:element.width,h=element instanceof HTMLImageElement?element.naturalHeight:element.height;
+        if(!w||!h||w*h>16000000)throw Error("Image exceeds local embedding limit");
+        const c=document.createElement("canvas");c.width=w;c.height=h;
+        const ctx=c.getContext("2d");if(!ctx)throw Error("Image unavailable");
+        ctx.drawImage(element as CanvasImageSource,0,0);
+        const data=c.toDataURL("image/png");c.width=1;c.height=1;
+        localImagesRef.current.set(image,{source,data});
+        result.src=data;delete result.crossOrigin;
+      }catch(e){if(strict)throw e;}
+      return result;
+    });
+    return {...snapshot,imgLayer:{...(snapshot.imgLayer as Record<string,unknown>),objects}};
+  },[]);
+  const persistSnapshotLocally = useCallback(async (snapshot:CanvasSnapshot,_opts?:{pendingSync:boolean})=>{
     if(!isOwner)return;
-    await putLocalCanvasSnapshot(localSnapshotId, snapshot, opts?.pendingSync ?? false);
-  }, [localSnapshotId,isOwner]);
-
-  const persistToDexie = useCallback(async (snapshot: CanvasSnapshot, opts?: { myBoardReconcile?: boolean }) => {
-    if (!drawingIdToLoad || opts?.myBoardReconcile === false) return;
-    await reconcileLocalCanvasObjectsFromSnapshot(canvasObjectsDrawingId, snapshot);
-    pushChangesDebounced();
-  }, [canvasObjectsDrawingId, drawingIdToLoad]);
-
-  const syncPendingLocalSnapshot = useCallback(async () => {
-    // Keep offline data until the current board can upload any local images.
-    if (!drawingIdToLoad) return;
-    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
-    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
-    try {
-      const local = await getLocalCanvasSnapshot(localSnapshotId);
-      if (!local?.pendingSync || !navigator.onLine) return;
-      const content = await buildDocumentSnapshot(img, text, draw);
-      await updateDrawing({ id: drawingIdToLoad, content });
-      await persistToDexie(content);
-      await persistSnapshotLocally(content, { pendingSync: false });
-    } catch (e) {
-      console.warn("Snapshot sync failed; local copy retained", e);
-      bumpNetworkError();
-    }
-  }, [drawingIdToLoad, localSnapshotId, buildDocumentSnapshot, persistSnapshotLocally, persistToDexie, bumpNetworkError]);
-
-  const persistFabricObject = useCallback(
-    async (layer: "img" | "text" | "draw", obj: fabric.Object | null | undefined) => {
-      if (!drawingIdToLoad || !obj || isLoadingDrawingRef.current) {
-        return;
-      }
-      const getFn = (obj as fabric.Object & { get?: (k: string) => unknown }).get;
-      const setFn = (obj as fabric.Object & { set?: (k: string, v: unknown) => void }).set;
-      const currentId = typeof getFn === "function" ? (getFn.call(obj, "mbCollabId") as string | undefined) : undefined;
-      const objectId = (typeof currentId === "string" && currentId) || uuidv4();
-      if (typeof setFn === "function" && (!currentId || currentId !== objectId)) {
-        setFn.call(obj, "mbCollabId", objectId);
-      }
-      markObjectUpdatedAt(obj);
-
-      const serialized =
-        layer === "img"
-          ? (obj.toObject([
-              ...SNAPSHOT_IMAGE_PROPS,
-              OBJECT_UPDATED_AT_KEY,
-              "mbCollabId",
-            ]) as Record<string, unknown>)
-          : (obj.toObject([
-              OBJECT_UPDATED_AT_KEY,
-              "mbCollabId",
-              ...(layer === "text" ? [FORCE_EDIT_KEY] : layer === "draw" ? [SHAPE_MODEL_KEY] : []),
-            ]) as Record<string, unknown>);
-
-      const drawingId = canvasObjectsDrawingId;
-      const rowId = `${drawingId}:${objectId}`;
-      const t = Date.now();
-
-      console.log("[save:canvas] persistFabricObject", {
-        layer,
-        rowId,
-        objectId,
-        drawingId,
-      });
-      await upsertCanvasObjectLocal(
-        {
-          id: rowId,
-          drawing_id: drawingId,
-          object_id: objectId,
-          layer,
-          fabric_json: serialized,
-          last_updated: t,
-          sync_status: "pending",
-        },
-        "persistFabricObject",
-      );
-      console.log("[save:canvas] persistFabricObject: Dexie put done, scheduling push");
-      pushChangesDebounced();
-    },
-    [canvasObjectsDrawingId, drawingIdToLoad],
-  );
-
-  const syncOfflineChanges = useCallback(async () => {
-    try {
-      await pushChanges();
-    } catch (e) {
-      console.warn("pushChanges failed:", e);
-    }
-  }, []);
+    await putLocalCanvasSnapshot(localSnapshotId,embedImages(snapshot),false);
+  },[localSnapshotId,isOwner,embedImages]);
 
   const ensureObjectUuid = (obj: fabric.Object | null | undefined) => {
     if (!obj) {
@@ -486,130 +387,13 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     }
   };
 
-  const renderPreviewBlob = (
-    imgCanvas: fabric.Canvas,
-    textCanvas: fabric.Canvas,
-    drawCanvas: fabric.Canvas,
-  ): Promise<Blob> =>
-    new Promise((resolve, reject) => {
-      const width = drawCanvas.getWidth();
-      const height = drawCanvas.getHeight();
-      const exportCanvas = document.createElement("canvas");
-      exportCanvas.width = width;
-      exportCanvas.height = height;
-      const context = exportCanvas.getContext("2d");
-      if (!context) {
-        reject(new Error("Cannot create 2d context for preview"));
-        return;
-      }
-      context.fillStyle = "#ffffff";
-      context.fillRect(0, 0, width, height);
-      context.drawImage(imgCanvas.lowerCanvasEl, 0, 0, width, height);
-      context.drawImage(textCanvas.lowerCanvasEl, 0, 0, width, height);
-      context.drawImage(drawCanvas.lowerCanvasEl, 0, 0, width, height);
-      exportCanvas.toBlob((blob) => {
-        if (!blob) {
-          reject(new Error("Failed to export preview blob"));
-          return;
-        }
-        resolve(blob);
-      }, "image/png");
-    });
-
-  const saveDraftSnapshot = useCallback(
-    async (opts?: { forcePreview?: boolean }) => {
-      const imgCanvas = imgCanvasRef.current;
-      const textCanvas = textCanvasRef.current;
-      const drawCanvas = drawCanvasRef.current;
-      const draftRoom = draftRoomIdRef.current;
-      if (!isOwner || drawingIdToLoad || !imgCanvas || !textCanvas || !drawCanvas || !draftRoom) {
-        return;
-      }
-      if (!navigator.onLine || ![imgCanvas, textCanvas, drawCanvas].some(c => c.getObjects().length)) return;
-      if (draftSaveInFlightRef.current) {
-        return;
-      }
-      draftSaveInFlightRef.current = true;
-      beginNetworkOp();
-      try {
-        const content = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
-        const now = Date.now();
-        const shouldUpdatePreview =
-          opts?.forcePreview === true ||
-          now - lastPreviewSavedAtRef.current >= PREVIEW_SNAPSHOT_MS;
-
-        let previewUrl: string | null | undefined;
-        if (shouldUpdatePreview && !previewSaveInFlightRef.current) {
-          previewSaveInFlightRef.current = true;
-          try {
-            const previewBlob = await renderPreviewBlob(imgCanvas, textCanvas, drawCanvas);
-            const path = `previews/draft-${draftRoom.replace(/[^a-zA-Z0-9:_-]/g, "")}.png`;
-            const { error: uploadError } = await supabase.storage
-              .from("images")
-              .upload(path, previewBlob, {
-                contentType: "image/png",
-                cacheControl: "60",
-                upsert: true,
-              });
-            if (!uploadError) {
-              const { data } = supabase.storage.from("images").getPublicUrl(path);
-              previewUrl = data.publicUrl;
-              lastPreviewSavedAtRef.current = now;
-            } else {
-              console.warn("Draft preview upload failed:", uploadError);
-            }
-          } finally {
-            previewSaveInFlightRef.current = false;
-          }
-        }
-
-        const name = `${defaultWorkName || "MyBoard"} (${t("library.localDraft")})`;
-        const existingId = draftRowIdRef.current;
-        if (existingId) {
-          const updated = await updateDrawing({
-            id: existingId,
-            name,
-            content,
-            ...(previewUrl !== undefined ? { previewUrl } : {}),
-            roomId: draftRoom,
-          });
-          draftRowIdRef.current = updated.id;
-        } else {
-          const latest = await getLatestDrawingByRoom(draftRoom);
-          if (latest) {
-            const updated = await updateDrawing({
-              id: latest.id,
-              name,
-              content,
-              ...(previewUrl !== undefined ? { previewUrl } : {}),
-              roomId: draftRoom,
-            });
-            draftRowIdRef.current = updated.id;
-          } else {
-            const created = await createDrawing({
-              name,
-              content,
-              previewUrl: previewUrl ?? null,
-              roomId: draftRoom,
-            });
-            draftRowIdRef.current = created.id;
-          }
-        }
-        lastDraftSavedAtRef.current = now;
-        localStorage.setItem(DRAFT_EXPIRES_AT_KEY, String(now + DRAFT_GRACE_MS));
-        if (draftRowIdRef.current) {
-          localStorage.setItem(DRAFT_ROW_ID_KEY, draftRowIdRef.current);
-        }
-      } catch (e) {
-        console.warn("Draft autosave failed:", e);
-        bumpNetworkError();
-      } finally {
-        endNetworkOp();
-        draftSaveInFlightRef.current = false;
-      }
-    },
-    [buildDocumentSnapshot, bumpNetworkError, defaultWorkName, drawingIdToLoad,isOwner],
-  );
+  const saveDraftSnapshot=useCallback(async()=>{
+    if(!isOwner||isLoadingDrawingRef.current)return;
+    const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
+    if(!img||!text||!draw||![img,text,draw].some(c=>c.getObjects().length))return;
+    try{await persistSnapshotLocally(snapshotFromCanvases(img,text,draw));}
+    catch(e){console.warn("Local draft autosave failed",e);bumpNetworkError();}
+  },[isOwner,persistSnapshotLocally,snapshotFromCanvases,bumpNetworkError]);
 
   const setTextEditingVisuals = (text: EditableTextObject) => {
     const fill = (typeof text.fill === "string" && text.fill ? text.fill : "#000000") as string;
@@ -814,7 +598,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     }
     t.setCoords();
     textCanvas.fire("object:modified",{target:t});
-    void persistFabricObject("text", t);
     textCanvas.requestRenderAll();
     recalcDocumentHeightRef.current?.();
     requestSaveRef.current?.();
@@ -867,16 +650,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     textCanvas.discardActiveObject();
     textCanvas.requestRenderAll();
   };
-
-  useOfflineSync({
-    enabled: Boolean(drawingIdToLoad),
-    syncDrawingId: canvasObjectsDrawingId,
-    canvasesReady,
-    isRestoringRef: isLoadingDrawingRef,
-    imgCanvasRef,
-    textCanvasRef,
-    drawCanvasRef,
-  });
 
   const loadDrawing = useCallback(
     async (
@@ -1058,16 +831,12 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       clearTextEditingVisuals();
       const snapshot = snapshotFromCanvases(img, text, draw);
       await persistSnapshotLocally(snapshot, { pendingSync: true });
-      if (navigator.onLine) {
-        if (drawingIdToLoad) await syncPendingLocalSnapshot();
-        else await saveDraftSnapshot();
-      }
       window.location.assign(`/?room=${newOwnedRoom()}`);
     } catch (e) {
       console.warn("Could not preserve current document", e);
       bumpNetworkError();
     }
-  }, [snapshotFromCanvases, persistSnapshotLocally, drawingIdToLoad, syncPendingLocalSnapshot, saveDraftSnapshot, bumpNetworkError, t]);
+  }, [snapshotFromCanvases, persistSnapshotLocally, bumpNetworkError, t]);
 
   useEffect(() => {
     if (
@@ -1106,23 +875,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
         const local = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
         try {
           await persistSnapshotLocally(local, { pendingSync: true });
-          if (isSavingRef.current) {
-            queueSaveDocument();
-            return;
-          }
-          if (!navigator.onLine || !drawingIdToLoad) return;
-          isSavingRef.current = true;
-          beginNetworkOp();
-          try {
-            const content = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
-            await updateDrawing({ id: drawingIdToLoad, content });
-            await persistToDexie(content);
-            await persistSnapshotLocally(content, { pendingSync: false });
-            pendingImageStorageDeletesRef.current.clear();
-          } finally {
-            isSavingRef.current = false;
-            endNetworkOp();
-          }
         } catch (e) {
           console.warn("Autosave failed; local copy retained if available", e);
           bumpNetworkError();
@@ -1332,7 +1084,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       } else {
         event.path.globalCompositeOperation = "destination-out";
       }
-      void persistFabricObject("draw", event.path);
       drawCanvas.renderAll();
       scheduleRecalc();
       queueSaveDocument();
@@ -1521,19 +1272,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       queueSaveDocument();
     });
 
-    imgCanvas.on("object:removed", (e) => {
-      if (isLoadingDrawingRef.current) {
-        return;
-      }
-      const t = e.target;
-      if (t && t instanceof fabric.FabricImage) {
-        const p = t.get(STORAGE_PATH_KEY) as string | undefined;
-        if (typeof p === "string" && p.length > 0) {
-          pendingImageStorageDeletesRef.current.add(p);
-        }
-      }
-    });
-
     [imgCanvas, textCanvas, drawCanvas].forEach((canvas) => {
       canvas.on("object:added", (evt) => {
         const target = evt.target as fabric.Object | null;
@@ -1547,16 +1285,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
         }
       });
       canvas.on("object:modified", (evt) => markObjectUpdatedAt(evt.target as fabric.Object | null));
-      canvas.on("object:added", (evt) => {
-        const layer: "img" | "text" | "draw" =
-          canvas === imgCanvas ? "img" : canvas === textCanvas ? "text" : "draw";
-        void persistFabricObject(layer, evt.target as fabric.Object | null);
-      });
-      canvas.on("object:modified", (evt) => {
-        const layer: "img" | "text" | "draw" =
-          canvas === imgCanvas ? "img" : canvas === textCanvas ? "text" : "draw";
-        void persistFabricObject(layer, evt.target as fabric.Object | null);
-      });
       canvas.on("object:added", scheduleRecalc);
       canvas.on("object:removed", scheduleRecalc);
       canvas.on("object:modified", scheduleRecalc);
@@ -1604,41 +1332,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       textCanvasRef.current = null;
       drawCanvasRef.current = null;
     };
-  }, [beginNetworkOp, buildDocumentSnapshot, drawingIdToLoad, endNetworkOp, persistFabricObject, snapshotFromCanvases, persistSnapshotLocally, persistToDexie, bumpNetworkError,isOwner,canEdit]);
-
-  useEffect(() => {
-    const onOnline = () => {
-      void syncPendingLocalSnapshot();
-      void syncOfflineChanges();
-    };
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
-  }, [syncOfflineChanges, syncPendingLocalSnapshot]);
-
-  useEffect(() => {
-    if (!canvasesReady) {
-      return;
-    }
-    const timer = window.setInterval(async () => {
-      if (typeof navigator !== "undefined" && navigator.onLine) {
-        return;
-      }
-      const imgCanvas = imgCanvasRef.current;
-      const textCanvas = textCanvasRef.current;
-      const drawCanvas = drawCanvasRef.current;
-      if (!imgCanvas || !textCanvas || !drawCanvas) {
-        return;
-      }
-      try {
-        const snapshot = snapshotFromCanvases(imgCanvas, textCanvas, drawCanvas);
-        await persistSnapshotLocally(snapshot, { pendingSync: true });
-        await persistToDexie(snapshot);
-      } catch (e) {
-        console.warn("Offline autosave to IndexedDB failed:", e);
-      }
-    }, OFFLINE_AUTOSAVE_MS);
-    return () => window.clearInterval(timer);
-  }, [snapshotFromCanvases, canvasesReady, persistSnapshotLocally, persistToDexie]);
+  }, [snapshotFromCanvases,persistSnapshotLocally,bumpNetworkError,isOwner,canEdit]);
 
   useEffect(() => {
     if (!canvasesReady || !isOwner) return;
@@ -1646,12 +1340,12 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     const run = async () => {
       isLoadingDrawingRef.current = true;
       try {
-        const local = await getLocalCanvasSnapshot(localSnapshotId);
+        const local = await getLocalCanvasSnapshot(localSnapshotId)??(drawingIdToLoad?await getLocalCanvasSnapshot(drawingIdToLoad):null);
         if (cancelled) return;
-        if (local && (local.pendingSync || !navigator.onLine || !drawingIdToLoad)) {
+        if (local) {
           await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           const info = await db.projects.get(localSnapshotId);
-          if (!cancelled && info?.name) setDefaultWorkName(info.name);
+          if (!cancelled && (local.savedName||info?.name)) setDefaultWorkName(local.savedName||info!.name);
           return;
         }
         if (drawingIdToLoad && navigator.onLine) {
@@ -1676,7 +1370,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
           if (cancelled || !latest) return;
           if (window.confirm(t("document.recoverConfirm"))) {
             await loadDrawing(latest.content, { isCancelled: () => cancelled });
-            draftRowIdRef.current = latest.id;
             await persistSnapshotLocally(latest.content, { pendingSync: false });
           }
         }
@@ -1710,14 +1403,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
 
   useEffect(() => {
     const onPageHide = () => {
-      if (didManualSaveRef.current) {
-        return;
-      }
       const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
       if (!isLoadingDrawingRef.current && img && text && draw) {
         void persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true }).catch(console.warn);
       }
-      void saveDraftSnapshot({ forcePreview: true });
     };
     window.addEventListener("pagehide", onPageHide);
     return () => window.removeEventListener("pagehide", onPageHide);
@@ -1892,71 +1581,22 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     fileInputRef.current?.click();
   };
 
-  const saveToSupabase = async (name: string, copy = false) => {
+  const saveToDevice=async(name:string)=>{
     if(!isOwner)return;
-    const imgCanvas = imgCanvasRef.current;
-    const textCanvas = textCanvasRef.current;
-    const drawCanvas = drawCanvasRef.current;
-    if (!imgCanvas || !textCanvas || !drawCanvas) {
-      return;
-    }
-
-    const trimmed = name.trim() || "MyBoard";
+    const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
+    if(!img||!text||!draw||isLoadingDrawingRef.current){window.alert(t("file.failed"));return;}
+    const title=name.trim()||"MyBoard";
     setIsSavingToDrawings(true);
-    beginNetworkOp();
-    didManualSaveRef.current = true;
-    try {
-      const content = await buildDocumentSnapshot(imgCanvas, textCanvas, drawCanvas);
-      if (!navigator.onLine) throw new Error("Saved locally; cloud save needs a connection");
-      const previewBlob = await renderPreviewBlob(imgCanvas, textCanvas, drawCanvas);
-      const previewDataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(reader.error);
-        reader.readAsDataURL(previewBlob);
-      });
-      const roomIdForSave = copy ? newOwnedRoom() :
-        (typeof collabRoomId === "string" && collabRoomId.trim()) ||
-        `saved:${crypto.randomUUID()}`;
-      if (!copy) await upsertProjectLocal({
-        id: drawingIdToLoad ?? localSnapshotId,
-        name: trimmed,
-        updated_at: content.savedAt,
-      });
-      const copyContent = copy ? freshBoardIdentity(content, () => crypto.randomUUID()) : content;
-      const input = { name: trimmed, content: copyContent, roomId: roomIdForSave, previewUrl: previewDataUrl };
-      const created = drawingIdToLoad && !copy ? await updateDrawing({ id: drawingIdToLoad, ...input }) : await createDrawing(input);
-      await putLocalCanvasSnapshot(created.id, copyContent, false);
-      if (copy) {
-        await upsertProjectLocal({ id: created.id, name: trimmed, updated_at: copyContent.savedAt });
-        publishSavedWorkCreated(created);
-        requestSavedWorksRefresh();
-        setSaveSuccessTick((n) => n + 1);
-        return; // Keep the current work and collaboration room untouched.
-      }
-      router.replace(`/?id=${encodeURIComponent(created.id)}&room=${encodeURIComponent(collabRoomId)}`);
-      publishSavedWorkCreated(created);
+    try{
+      clearTextEditingVisuals();
+      const snapshot=embedImages(snapshotFromCanvases(img,text,draw),true);
+      await putLocalCanvasSnapshot(localSnapshotId,snapshot,false,title);
+      setDefaultWorkName(title);
+      await upsertProjectLocal({id:localSnapshotId,name:title,updated_at:snapshot.savedAt}).catch(console.warn);
       requestSavedWorksRefresh();
-      setSaveSuccessTick((n) => n + 1);
-      if (draftRowIdRef.current) {
-        try {
-          await deleteDrawingById(draftRowIdRef.current);
-        } catch (e) {
-          console.warn("Failed to remove draft after manual save:", e);
-        }
-      }
-      localStorage.removeItem(DRAFT_ROW_ID_KEY);
-      localStorage.removeItem(DRAFT_EXPIRES_AT_KEY);
-      setDefaultWorkName(trimmed);
-      pendingImageStorageDeletesRef.current.clear();
-    } catch (error) {
-      console.warn("saveToSupabase failed:", error);
-      bumpNetworkError();
-    } finally {
-      didManualSaveRef.current = false;
-      endNetworkOp();
-      setIsSavingToDrawings(false);
-    }
+      setSaveSuccessTick(n=>n+1);
+    }catch(e){console.warn("Local save failed",e);bumpNetworkError();window.alert(t("file.saveFailed"));}
+    finally{setIsSavingToDrawings(false);}
   };
 
   const renderBoardToExportCanvas = (): HTMLCanvasElement | null => {
@@ -1973,6 +1613,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     exportCanvas.width = width;
     exportCanvas.height = height;
 
+    imgCanvas.renderAll();textCanvas.renderAll();drawCanvas.renderAll();
     const context = exportCanvas.getContext("2d");
     if (!context) {
       return null;
@@ -1986,121 +1627,27 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
     return exportCanvas;
   };
 
-  const exportBoardDocument = useCallback(
-    async (format: BoardExportFormat) => {
-      const exportCanvas = renderBoardToExportCanvas();
-      if (!exportCanvas) {
-        return;
-      }
-
-      const ts = Date.now();
-      if (format === "png") {
-        const link = document.createElement("a");
-        link.href = exportCanvas.toDataURL("image/png");
-        link.download = `myboard-${ts}.png`;
-        link.click();
-        return;
-      }
-
-      if (format === "jpeg") {
-        try {
-          await new Promise<void>((resolve, reject) => {
-            exportCanvas.toBlob(
-              (blob) => {
-                if (!blob) {
-                  reject(new Error("jpeg blob"));
-                  return;
-                }
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `myboard-${ts}.jpg`;
-                a.click();
-                URL.revokeObjectURL(url);
-                resolve();
-              },
-              "image/jpeg",
-              0.92,
-            );
-          });
-        } catch {
-          bumpNetworkError();
-        }
-        return;
-      }
-
-      if (format === "pdf-a4" || format === "pdf-a3") {
-        try {
-          const { jsPDF } = await import("jspdf");
-          const paper = format === "pdf-a4" ? "a4" : "a3";
-          const plan = planPdfPages(exportCanvas.width, exportCanvas.height, paper);
-          const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: paper });
-          const slice = document.createElement("canvas");
-          slice.width = exportCanvas.width;
-          for (const [i, page] of plan.pages.entries()) {
-            if (i) doc.addPage(paper, "portrait");
-            slice.height = page.pixelHeight;
-            const ctx = slice.getContext("2d");
-            if (!ctx) throw new Error("PDF canvas unavailable");
-            ctx.drawImage(exportCanvas, 0, page.top, slice.width, page.pixelHeight, 0, 0, slice.width, page.pixelHeight);
-            doc.addImage(slice.toDataURL("image/png"), "PNG", plan.margin, plan.margin, plan.usableWidth, page.mmHeight);
-          }
-          doc.save(`myboard-${ts}-${paper}.pdf`);
-        } catch (e) { console.warn("Paginated PDF export failed", e); bumpNetworkError(); }
-        return;
-      }
-      if (format === "pdf") {
-        try {
-          const { jsPDF } = await import("jspdf");
-          const w = exportCanvas.width;
-          const h = exportCanvas.height;
-          const doc = new jsPDF(w > h ? "l" : "p", "px", [w, h]);
-          const imgData = exportCanvas.toDataURL("image/jpeg", 0.92);
-          doc.addImage(imgData, "JPEG", 0, 0, w, h);
-          doc.save(`myboard-${ts}.pdf`);
-        } catch (e) {
-          console.warn("export pdf:", e);
-          bumpNetworkError();
-        }
-      }
-    },
-    [bumpNetworkError],
-  );
-
-  const exportPortableProject = async () => {
-    const img = imgCanvasRef.current, text = textCanvasRef.current, draw = drawCanvasRef.current;
-    if (!img || !text || !draw || isLoadingDrawingRef.current) return;
-    try {
-      clearTextEditingVisuals();
-      const snapshot = snapshotFromCanvases(img, text, draw);
-      const objects = projectObjects(snapshot.imgLayer);
-      const images = img.getObjects();
-      for (const [i, obj] of objects.entries()) {
-        const image = images[i];
-        if (!(image instanceof fabric.FabricImage)) throw new Error("Unsupported image");
-        // Use original loaded pixels, rather than a remote link or the composited board.
-        const element = image.getElement();
-        const w = element instanceof HTMLImageElement ? element.naturalWidth : element.width;
-        const h = element instanceof HTMLImageElement ? element.naturalHeight : element.height;
-        if (!w || !h || w * h > 16000000) throw new Error("Image too large for portable backup");
-        const tmp = document.createElement("canvas");
-        tmp.width = w; tmp.height = h;
-        const ctx = tmp.getContext("2d");
-        if (!ctx) throw new Error("Image export not available");
-        ctx.drawImage(element as CanvasImageSource, 0, 0);
-        obj.src = tmp.toDataURL("image/png");
-        delete obj.mbStoragePath; delete obj.crossOrigin;
-        tmp.width = 1; tmp.height = 1;
-      }
-      const data = makePortableBoard(defaultWorkName, snapshot);
-      const url = URL.createObjectURL(new Blob([data], { type: "application/json" }));
-      const a = document.createElement("a");
-      a.href = url; a.download = `myboard-${Date.now()}.myboard`; a.click();
-      setTimeout(() => URL.revokeObjectURL(url), 30000);
-    } catch (e) {
-      console.warn("Portable export failed", e);
-      window.alert(t("project.exportError"));
+  const prepareDocumentFile=async(format:DocumentFileFormat):Promise<File>=>{
+    if(!isOwner||isLoadingDrawingRef.current)throw Error("Document unavailable");
+    clearTextEditingVisuals();
+    const name=(defaultWorkName.trim()||"MyBoard").replace(/[\\/:*?"<>|]/g,"_").slice(0,120);
+    if(format==="myboard"){
+      const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
+      if(!img||!text||!draw)throw Error("Document unavailable");
+      const snapshot=embedImages(snapshotFromCanvases(img,text,draw),true);
+      for(const o of projectObjects(snapshot.imgLayer)){delete o.mbStoragePath;delete o.crossOrigin;}
+      return new File([makePortableBoard(defaultWorkName,snapshot)],name+".myboard",{type:"application/json"});
     }
+    const canvas=renderBoardToExportCanvas();if(!canvas)throw Error("Document unavailable");
+    if(format==="pdf"){
+      const {jsPDF}=await import("jspdf");
+      const w=canvas.width,h=canvas.height,doc=new jsPDF(w>h?"l":"p","px",[w,h]);
+      doc.addImage(canvas.toDataURL("image/jpeg",.92),"JPEG",0,0,w,h);
+      return new File([doc.output("blob")],name+".pdf",{type:"application/pdf"});
+    }
+    const mime=format==="png"?"image/png":"image/jpeg";
+    const blob=await new Promise<Blob>((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error("Export failed")),mime,.92));
+    return new File([blob],name+(format==="png"?".png":".jpg"),{type:mime});
   };
 
   const openImportedDraft = async (name: string, snapshot: CanvasSnapshot) => {
@@ -2149,38 +1696,6 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
       console.warn("PDF import failed", e);
       window.alert(t("project.pdfError"));
     } finally { endNetworkOp(); }
-  };
-
-  const shareBoardNative = async (): Promise<boolean> => {
-    if (typeof navigator === "undefined") {
-      return false;
-    }
-
-    const exportCanvas = renderBoardToExportCanvas();
-    if (!exportCanvas) {
-      return false;
-    }
-
-    const blob = await new Promise<Blob | null>((resolve) =>
-      exportCanvas.toBlob((b) => resolve(b), "image/png"),
-    );
-    if (!blob) {
-      return false;
-    }
-
-    const file = new File([blob], `myboard-${Date.now()}.png`, { type: "image/png" });
-    const shareUrl = typeof window !== "undefined" ? window.location.href : undefined;
-    const shareData: ShareData = {
-      title: "MyBoard",
-      text: t("share.screenshot"),
-      url: shareUrl,
-      files: [file],
-    };
-    if (navigator.share && navigator.canShare?.({ files: [file] })) {
-      await navigator.share(shareData);
-      return true;
-    }
-    return false;
   };
 
   const onFileSelected = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -2335,18 +1850,9 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
           });
         }}
         defaultWorkName={defaultWorkName}
-        onSaveToDatabase={(name, copy) => {
-          clearTextEditingVisuals();
-          return saveToSupabase(name, copy);
-        }}
-        onExportBoard={async (format) => {
-          clearTextEditingVisuals();
-          await exportBoardDocument(format);
-        }}
-        onShareBoard={shareBoardNative}
-        onExportProject={exportPortableProject}
+        onSaveToDatabase={saveToDevice}
+        onPrepareFile={prepareDocumentFile}
         onImportProject={() => projectInputRef.current?.click()}
-        onImportPdf={() => pdfInputRef.current?.click()}
         onFileChange={onFileSelected}
       />
 

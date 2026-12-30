@@ -276,6 +276,8 @@ function getRemoteImageSrc(obj: FabricObject): string | undefined {
       return el.src;
     }
   }
+  const storedPath=obj.get(STORAGE_PATH_KEY as never) as unknown;
+  if(typeof storedPath==="string"&&/^uploads\/[a-zA-Z0-9._-]+$/.test(storedPath))return supabase.storage.from("images").getPublicUrl(storedPath).data.publicUrl;
   return undefined;
 }
 
@@ -712,9 +714,11 @@ export function useRoomCollaboration({
         if (peers[0]?.clientId !== clientIdRef.current) return;
         for (const layer of ["img", "text", "draw"] as const) {
           for (const object of getCanvas(layer)?.getObjects() ?? []) {
-            if (layer === "img" && !getRemoteImageSrc(object)) continue;
+            const remoteSrc=layer==="img"?getRemoteImageSrc(object):undefined;
+            if(layer==="img"&&!remoteSrc)continue;
             const id = ensureCollabId(object);
             const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY, SHAPE_MODEL_KEY]) as Record<string, unknown>;
+            if(remoteSrc)data.src=remoteSrc;
             data[COLLAB_ID_KEY] = id;
             data[FORCE_EDIT_KEY] = false;
             void channel.send({ type: "broadcast", event: BROADCAST_ADD_OBJECT, payload: packPayload({

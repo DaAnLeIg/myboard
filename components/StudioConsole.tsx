@@ -28,6 +28,7 @@ import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
 import { InviteMenu } from "./InviteMenu";
+import {FileActionDialog,DOCUMENT_FILE_FORMATS,FORMAT_LABEL,type DocumentFileFormat} from "./FileActionDialog";
 import { checkAppVersion,refreshAppWorker } from "../utils/appVersion";
 import { buildInviteUrl,type RoomRole } from "../utils/roomAccess";
 import { cn } from "../utils/cn";
@@ -99,9 +100,7 @@ type StudioConsoleProps = {
   onUndo: () => void;
   canRedo: boolean;
   onRedo: () => void;
-  onExportProject: () => void | Promise<void>;
   onImportProject: () => void;
-  onImportPdf: () => void;
   onMyBoardInvert: () => void;
   onMyBoardComfort: () => void;
   onPaletteColor: (hex: string) => void;
@@ -115,10 +114,9 @@ type StudioConsoleProps = {
   onAddText: () => void;
   onAddImage: () => void;
   onToggleImageDelete: () => void;
-  onSaveToDatabase: (name: string, copy?: boolean) => void | Promise<void>;
+  onSaveToDatabase: (name:string) => void | Promise<void>;
   defaultWorkName: string;
-  onExportBoard: (format: BoardExportFormat) => void | Promise<void>;
-  onShareBoard?: () => Promise<boolean>;
+  onPrepareFile:(format:DocumentFileFormat)=>Promise<File>;
   onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
   onNewDocument?: () => void | Promise<void>;
   onPrepareUpdate: () => Promise<void>;
@@ -150,9 +148,7 @@ export default function StudioConsole({
   onUndo,
   canRedo,
   onRedo,
-  onExportProject,
   onImportProject,
-  onImportPdf,
   onMyBoardInvert,
   onMyBoardComfort,
   onPaletteColor,
@@ -168,8 +164,7 @@ export default function StudioConsole({
   onToggleImageDelete,
   onSaveToDatabase,
   defaultWorkName,
-  onExportBoard,
-  onShareBoard,
+  onPrepareFile,
   onFileChange,
   onNewDocument,
   onPrepareUpdate,
@@ -328,7 +323,7 @@ export default function StudioConsole({
         : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
   );
   const shareDialogSurface = cn(
-    "relative z-[1] w-full max-w-md rounded-2xl border p-5 shadow-2xl",
+    "relative z-[1] w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-2xl border p-5 shadow-2xl",
     dark
       ? "border-zinc-600 bg-zinc-800"
       : ivory
@@ -465,7 +460,6 @@ export default function StudioConsole({
   );
 
   const [saveNameOpen, setSaveNameOpen] = useState(false);
-  const [saveCopy, setSaveCopy] = useState(false);
   const [qrCode, setQrCode] = useState<{ invite: string; data: string } | null>(null);
   const [workName, setWorkName] = useState(defaultWorkName);
   const popoverId = useId();
@@ -494,12 +488,11 @@ export default function StudioConsole({
     return () => document.removeEventListener("mousedown", onDown);
   }, [saveNameOpen]);
 
-  const handleMainSaveClick = (copy = false) => {
+  const handleMainSaveClick = () => {
     if (roomRole!=="owner"||isSavingToDrawings) {
       return;
     }
-    setSaveCopy(copy);
-    setWorkName(copy ? `${defaultWorkName} — ${t("action.copySuffix")}`.slice(0, 120) : defaultWorkName);
+    setWorkName(defaultWorkName);
     setSaveNameOpen(true);
   };
 
@@ -507,7 +500,7 @@ export default function StudioConsole({
     if(roomRole!=="owner")return;
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
-    void Promise.resolve(onSaveToDatabase(name, saveCopy));
+    void Promise.resolve(onSaveToDatabase(name));
   };
 
   const buildRoomInviteUrl = (): string | null => {
@@ -535,6 +528,14 @@ export default function StudioConsole({
   const [refreshErrorFlash, setRefreshErrorFlash] = useState(false);
   const [saveSuccessFlash, setSaveSuccessFlash] = useState(false);
   const [sharePanelOpen, setSharePanelOpen] = useState(false);
+  const [fileAction,setFileAction]=useState<{format:DocumentFileFormat;mode:"download"|"share";file:File|null;busy:boolean;error:boolean}|null>(null);
+  const fileRequest=useRef(0);
+  const closeFileAction=()=>{fileRequest.current++;setFileAction(null);};
+  const openFileAction=async(format:DocumentFileFormat,mode:"download"|"share")=>{
+    const request=++fileRequest.current;setFileAction({format,mode,file:null,busy:true,error:false});
+    try{const file=await onPrepareFile(format);if(fileRequest.current===request)setFileAction({format,mode,file,busy:false,error:false});}
+    catch(e){console.warn("File preparation failed",e);if(fileRequest.current===request)setFileAction({format,mode,file:null,busy:false,error:true});}
+  };
   const [navMoreOpen, setNavMoreOpen] = useState(false);
   const [updateStatus,setUpdateStatus]=useState<"idle"|"checking"|"current"|"offline"|"saving"|"failed"|"saveFailed">("idle");
   const updateInFlight=useRef(false);
@@ -1215,6 +1216,7 @@ export default function StudioConsole({
               <CircleAlert className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
               <span>{t("action.privacy")}</span>
             </Link>
+            <Link href="/terms" role="menuitem" onClick={closeNavMore} className={navMoreRowLink}><List className="h-4 w-4 shrink-0" strokeWidth={ICON}/><span>{t("terms.title")}</span></Link>
             <button type="button" role="menuitem" className={cn(navMoreRow,"disabled:opacity-50")}
               disabled={isProcessing||isSavingToDrawings||updateStatus==="checking"||updateStatus==="saving"}
               onClick={()=>void runAppUpdate()}>
@@ -1229,10 +1231,10 @@ export default function StudioConsole({
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
                 type="button"
-                onClick={() => handleMainSaveClick(false)}
+                onClick={handleMainSaveClick}
                 disabled={isSavingToDrawings}
                 className={cn(
-                  saveMenuRowClass(saveNameOpen && !saveCopy),
+                  saveMenuRowClass(saveNameOpen),
                   saveSuccessFlash &&
                     !isSavingToDrawings &&
                     (dark
@@ -1252,11 +1254,6 @@ export default function StudioConsole({
                   <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 )}
                 <span>{t("action.save")}</span>
-              </button>
-              <button type="button" role="menuitem" disabled={isSavingToDrawings}
-                className={saveMenuRowClass(saveNameOpen && saveCopy)} onClick={() => handleMainSaveClick(true)}>
-                <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
-                <span>{t("action.saveCopy")}</span>
               </button>
               {saveNameOpen && !isSavingToDrawings ? (
                 <div
@@ -1307,7 +1304,7 @@ export default function StudioConsole({
                 aria-label={t("export.png")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("png"));
+                  void openFileAction("png","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
@@ -1321,7 +1318,7 @@ export default function StudioConsole({
                 aria-label={t("export.jpg")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("jpeg"));
+                  void openFileAction("jpeg","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
@@ -1335,31 +1332,20 @@ export default function StudioConsole({
                 aria-label={t("export.pdf")}
                 onClick={() => {
                   closeNavMore();
-                  void Promise.resolve(onExportBoard("pdf"));
+                  void openFileAction("pdf","download");
                 }}
               >
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("export.pdf")}</span>
               </button>
-              {(["pdf-a4", "pdf-a3"] as const).map(format => (
-                <button key={format} type="button" role="menuitem" className={navMoreRow}
-                  onClick={() => { closeNavMore(); void onExportBoard(format); }}>
-                  <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
-                  <span>{t(`export.${format}`)}</span>
-                </button>
-              ))}
               <button type="button" role="menuitem" className={navMoreRow}
-                onClick={() => { closeNavMore(); void onExportProject(); }}>
+                onClick={() => { closeNavMore(); void openFileAction("myboard","download"); }}>
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("project.export")}</span>
               </button>
               <button type="button" role="menuitem" className={navMoreRow}
                 onClick={() => { closeNavMore(); onImportProject(); }}>
                 <span>{t("project.import")}</span>
-              </button>
-              <button type="button" role="menuitem" className={navMoreRow}
-                onClick={() => { closeNavMore(); onImportPdf(); }}>
-                <span>{t("project.importPdf")}</span>
               </button>
             </div></>:<p className="px-2 py-2 text-xs opacity-75">{t("invite.ownerSave")}</p>}
             {roomRole!=="viewer"&&<button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow,"disabled:opacity-40")} onClick={()=>{closeNavMore();onRedo();}}>{t("nav.redo")}</button>}
@@ -1399,7 +1385,11 @@ export default function StudioConsole({
                 <X className="h-4 w-4" strokeWidth={ICON} aria-hidden />
               </button>
             </div>
-            <p className={cn("mt-1 text-sm", shareDialogMuted)}>{t("share.body")}</p>
+            <div className="mt-3 space-y-2">
+              <p className={cn("text-sm font-medium",shareDialogTitle)}>{t("file.shareFormat")}</p>
+              <div className="flex flex-wrap gap-2">{DOCUMENT_FILE_FORMATS.map(format=><button key={format} type="button" className={shareDoneBtn} onClick={()=>{setSharePanelOpen(false);void openFileAction(format,"share");}}>{FORMAT_LABEL[format]}</button>)}</div>
+            </div>
+            <p className={cn("mt-3 text-sm", shareDialogMuted)}>{t("share.body")}</p>
 
             <div className="mt-4 space-y-4">
               <div>
@@ -1486,6 +1476,7 @@ export default function StudioConsole({
         </div>
       ) : null}
 
+      {fileAction&&<FileActionDialog {...fileAction} onClose={closeFileAction} dark={dark} ivory={ivory}/>}
       <input
         ref={fileInputRef}
         type="file"

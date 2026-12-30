@@ -95,3 +95,10 @@ it("uses explicit guest access without exposing a saved drawing id or owner toke
   storage.setItem("myboard.room-role.v1:"+room,"owner");
   expect(roleForRoom(room,"editor",storage)).toBe("owner");
 });
+
+it("keeps the named local save in the library after later autosave",async()=>{
+  const id="draft:explicit-save";
+  await putLocalCanvasSnapshot(id,board(),false,"Local QA");
+  await putLocalCanvasSnapshot(id,{...board(),savedAt:new Date(Date.now()+1000).toISOString()},false);
+  expect((await listLocalDrafts()).find(r=>r.id===id)?.savedName).toBe("Local QA");
+});

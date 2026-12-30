@@ -34,7 +34,7 @@ export default function LibraryModal() {
     try {
       const local = await listLocalDrafts();
       const names = await db.projects.bulkGet(local.map(row => row.id));
-      setDrafts(local.map((row, i) => ({ ...row, name: names[i]?.name || t("library.localDraft") })));
+      setDrafts(local.map((row, i) => ({ ...row, name: row.savedName || names[i]?.name || t("library.localDraft") })));
     } catch (e) { console.warn("Local draft listing failed", e); }
     try {
       const data = await listDrawings();
@@ -264,11 +264,12 @@ export default function LibraryModal() {
             className="mb-3 w-full rounded-lg border border-current/20 bg-transparent px-3 py-2 text-sm" />}
           {drafts.length > 0 && (
             <div className="mb-4">
-              <h3 className="mb-2 text-sm font-medium">{t("library.localDrafts")}</h3>
+              <h3 className="mb-2 text-sm font-medium">{t("library.deviceWorks")}</h3>
               <ul className="grid gap-2 sm:grid-cols-2">
                 {drafts.filter(d => d.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase())).map(d => (
                   <li key={d.id} className={cn(cardClass, "min-h-0")}>
                     <p className="truncate text-sm font-medium">{d.name}</p>
+                    <p className="text-xs opacity-70">{t(d.savedName?"library.savedOnDevice":"library.localDraft")}</p>
                     <p className="text-xs opacity-70">{new Date(d.updatedAt).toLocaleString(localeBcp47)}</p>
                     <button type="button" className={rowActionBtn + " ms-auto"}
                       aria-label={t("library.openAria", { name: d.name })}

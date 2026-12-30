@@ -182,7 +182,7 @@ test("participant counter offers invitation channels and separates viewer, edito
   expect(editorUrl).toMatch(/\?access=editor$/);
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
-  await expect(page.getByRole("button",{name:"Save to cloud: set title"})).toBeVisible();
+  await expect(page.getByRole("button",{name:"Save to app library: set title"})).toBeVisible();
   for(const [role,url] of [["viewer",viewerUrl],["editor",editorUrl]] as const){
     if(!url)throw Error("Missing invite");
     const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
@@ -198,7 +198,7 @@ test("participant counter offers invitation channels and separates viewer, edito
     await expect(guest.getByRole("button",{name:"WhatsApp",exact:true})).toHaveCount(0);
     await guest.keyboard.press("Escape");
     await guest.getByRole("button",{name:"More: share, privacy, save, download"}).click();
-    await expect(guest.getByRole("button",{name:"Save to cloud: set title"})).toHaveCount(0);
+    await expect(guest.getByRole("button",{name:"Save to app library: set title"})).toHaveCount(0);
     await expect(guest.getByText("Only the owner saves the document.",{exact:true})).toBeVisible();
     await ctx.close();
   }
@@ -239,5 +239,40 @@ test("app update menu checks the build and preserves the owner's draft before re
     });
   },room);
   expect(restored).toBe(true);
+  await ctx.close();
+});
+
+test("save stays in app library; downloads choose a destination and share chooses format",async({browser})=>{
+  const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US",serviceWorkers:"block"});
+  const page=await ctx.newPage();
+  await page.route("https://example.supabase.co/**",route=>route.fulfill({status:200,contentType:"application/json",body:"[]"}));
+  await page.goto("/");
+  await expect(page.locator("canvas.upper-canvas")).toHaveCount(3);
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await expect(page.getByRole("menuitem",{name:"Terms of use",exact:true})).toBeVisible();
+  await expect(page.getByRole("menuitem",{name:"Save a copy",exact:true})).toHaveCount(0);
+  await expect(page.getByRole("menuitem",{name:"Import PDF to annotate",exact:true})).toHaveCount(0);
+  await page.getByRole("button",{name:"Save to app library: set title"}).click();
+  await page.getByRole("textbox",{name:"Work title"}).fill("Local save QA");
+  await page.getByRole("button",{name:"Save",exact:true}).last().click();
+  await expect.poll(()=>page.evaluate(async()=>new Promise<string|undefined>((resolve,reject)=>{
+    const room=new URL(location.href).searchParams.get("room"),req=indexedDB.open("myboard-local");
+    req.onerror=()=>reject(req.error);req.onsuccess=()=>{const db=req.result;const get=db.transaction("canvas_snapshots").objectStore("canvas_snapshots").get("draft:"+room);get.onsuccess=()=>{resolve(get.result?.savedName);db.close();};get.onerror=()=>reject(get.error);};
+  }))).toBe("Local save QA");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Download PNG"}).click();
+  const modal=page.getByRole("dialog",{name:"Choose where to save"});
+  await expect(modal.getByRole("button",{name:"Device storage"})).toBeVisible();
+  await expect(modal.getByRole("combobox",{name:"Cloud storage"})).toBeVisible();
+  await modal.getByRole("combobox",{name:"Cloud storage"}).selectOption("Dropbox");
+  await expect(modal.getByRole("link",{name:"Open Dropbox"})).toHaveAttribute("href","https://www.dropbox.com/");
+  const [download]=await Promise.all([page.waitForEvent("download"),modal.getByRole("button",{name:"Device storage"}).click()]);
+  expect(download.suggestedFilename()).toBe("Local save QA.png");
+  await page.keyboard.press("Escape");
+  await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
+  await page.getByRole("menuitem",{name:"Share",exact:true}).click();
+  await page.getByRole("dialog").getByRole("button",{name:"PDF",exact:true}).click();
+  await expect(page.getByRole("dialog",{name:"Choose sharing format"}).getByRole("button",{name:"Share file"})).toBeVisible();
   await ctx.close();
 });
