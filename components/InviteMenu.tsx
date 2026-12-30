@@ -1,12 +1,12 @@
 "use client";
 import {useState,type ReactElement} from "react";
-import {MessageCircle,Instagram,Facebook,Mail,Send,Copy,UserPlus} from "lucide-react";
+import {MessageCircle,Camera,Users,Mail,Send,Copy,UserPlus} from "lucide-react";
 import {useLocale} from "../contexts/LocaleContext";
 import {Popover,PopoverTrigger,PopoverContent} from "./ui/popover";
 import {buildInviteUrl,type GuestRole,type RoomRole} from "../utils/roomAccess";
 import {cn} from "../utils/cn";
 
-const CHANNELS=[["whatsapp","WhatsApp",MessageCircle],["instagram","Instagram",Instagram],["facebook","Facebook",Facebook],["email","Email",Mail],["telegram","Telegram",Send]] as const;
+const CHANNELS=[["whatsapp","WhatsApp",MessageCircle],["instagram","Instagram",Camera],["facebook","Facebook",Users],["email","Email",Mail],["telegram","Telegram",Send]] as const;
 type Channel=typeof CHANNELS[number][0];
 export function InviteMenu({children,room,role,dark,ivory}:{children:ReactElement;room:string;role:RoomRole;dark:boolean;ivory:boolean}){
   const {t,isUiRtl}=useLocale();
