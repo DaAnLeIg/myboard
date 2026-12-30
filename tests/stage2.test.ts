@@ -80,3 +80,18 @@ it("localizes commands and privacy documentation in all eight requested language
     expect(tImpl(loc,"room.participantsAria",{a:2,b:10})).toContain("10");
   }
 });
+
+import {buildInviteUrl,roleForRoom,parseGuestRole} from "../utils/roomAccess";
+it("uses explicit guest access without exposing a saved drawing id or owner token",()=>{
+  const room="76de590c-8fe3-4a5a-bf9b-de1c95af3067",store=new Map<string,string>();
+  const storage={getItem:(k:string)=>store.get(k)??null,setItem:(k:string,v:string)=>{store.set(k,v);}};
+  const url=new URL(buildInviteUrl("https://example.com",room,"viewer"));
+  expect(url.pathname).toBe("/room/"+room);
+  expect([...url.searchParams.entries()]).toEqual([["access","viewer"]]);
+  expect(roleForRoom(room,"viewer",storage)).toBe("viewer");
+  expect(roleForRoom(room,null,storage)).toBe("viewer");
+  expect(parseGuestRole("owner")).toBeNull();
+  expect(roleForRoom(room,"owner",storage)).toBe("viewer");
+  storage.setItem("myboard.room-role.v1:"+room,"owner");
+  expect(roleForRoom(room,"editor",storage)).toBe("owner");
+});
