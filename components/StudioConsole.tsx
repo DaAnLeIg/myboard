@@ -26,6 +26,8 @@ import {
 import { useLocale } from "../contexts/LocaleContext";
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { LanguagePicker } from "./LanguagePicker";
+import { InviteMenu } from "./InviteMenu";
+import { buildInviteUrl,type RoomRole } from "../utils/roomAccess";
 import { cn } from "../utils/cn";
 import { ROOM_PARAM } from "../hooks/useCollaboration";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
@@ -67,6 +69,7 @@ export type { BoardChrome } from "../lib/boardTheme";
 export type BoardExportFormat = "png" | "jpeg" | "pdf" | "pdf-a4" | "pdf-a3";
 
 type StudioConsoleProps = {
+  roomRole:RoomRole;
   activeTool: Tool;
   pencilColor: string;
   pencilWidth: 1 | 3 | 5;
@@ -119,6 +122,7 @@ type StudioConsoleProps = {
 };
 
 export default function StudioConsole({
+  roomRole,
   activeTool,
   pencilColor,
   pencilWidth,
@@ -368,7 +372,8 @@ export default function StudioConsole({
 
   /** Участники: те же плоскости, что на неактивных пунктах навигации, без тени; как плотный chip рядом с квадратными кнопками. */
   const participantStatusPill = (
-    <div
+    <InviteMenu room={collabRoomId} role={roomRole} dark={dark} ivory={ivory}>
+    <button type="button"
       className={cn(
         "inline-flex h-9 min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition",
         dark
@@ -377,7 +382,6 @@ export default function StudioConsole({
             ? "border-stone-300 bg-[#e8e4d4] text-stone-900 shadow-none hover:bg-[#ddd8c8]"
             : "border-zinc-200 bg-white text-zinc-900 shadow-none hover:bg-gray-100",
       )}
-      role="status"
       aria-label={t("room.participantsAria", { a: collabParticipants, b: maxRoomParticipants })}
       title={t("room.participantsTitle")}
     >
@@ -387,7 +391,8 @@ export default function StudioConsole({
         <span className={dark ? "text-zinc-500" : ivory ? "text-stone-400" : "text-zinc-400"}>/</span>
         {maxRoomParticipants}
       </span>
-    </div>
+    </button>
+    </InviteMenu>
   );
 
   const myBoardLongTimerRef = useRef<number | null>(null);
@@ -486,7 +491,7 @@ export default function StudioConsole({
   }, [saveNameOpen]);
 
   const handleMainSaveClick = (copy = false) => {
-    if (isSavingToDrawings) {
+    if (roomRole!=="owner"||isSavingToDrawings) {
       return;
     }
     setSaveCopy(copy);
@@ -495,6 +500,7 @@ export default function StudioConsole({
   };
 
   const handleConfirmSave = () => {
+    if(roomRole!=="owner")return;
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
     void Promise.resolve(onSaveToDatabase(name, saveCopy));
@@ -508,13 +514,8 @@ export default function StudioConsole({
     if (!room) {
       return null;
     }
-    const u = new URL(`${window.location.origin}/room/${encodeURIComponent(room)}`);
-    const cur = new URL(window.location.href);
-    const docId = cur.searchParams.get("id") ?? cur.searchParams.get("drawing");
-    if (docId?.trim()) {
-      u.searchParams.set("id", docId.trim());
-    }
-    return u.toString();
+    if(roomRole!=="owner")return null;
+    return buildInviteUrl(window.location.origin,room,"editor");
   };
 
   const isValidRoomInviteUrl = (url: string): boolean => {
@@ -945,7 +946,7 @@ export default function StudioConsole({
 
   return (
     <>
-      {floatingMainTools}
+      {roomRole!=="viewer"&&floatingMainTools}
       <div className="fixed inset-x-0 top-0 z-[70] sm:hidden">
         <div
           className={cn(
@@ -1171,7 +1172,7 @@ export default function StudioConsole({
           }}
         >
           <div className="flex flex-col gap-0.5 px-1.5">
-            <button
+            {roomRole==="owner"&&<button
               type="button"
               role="menuitem"
               onClick={() => {
@@ -1182,7 +1183,7 @@ export default function StudioConsole({
             >
               <Share2 className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
               <span>{t("action.share")}</span>
-            </button>
+            </button>}
             <Link
               href="/privacy"
               role="menuitem"
@@ -1195,6 +1196,7 @@ export default function StudioConsole({
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
 
 
+            {roomRole==="owner"?<>
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
                 type="button"
@@ -1330,11 +1332,8 @@ export default function StudioConsole({
                 onClick={() => { closeNavMore(); onImportPdf(); }}>
                 <span>{t("project.importPdf")}</span>
               </button>
-              <button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow, "disabled:opacity-40")}
-                onClick={() => { closeNavMore(); onRedo(); }}>
-                <span>{t("nav.redo")}</span>
-              </button>
-            </div>
+            </div></>:<p className="px-2 py-2 text-xs opacity-75">{t("invite.ownerSave")}</p>}
+            {roomRole!=="viewer"&&<button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow,"disabled:opacity-40")} onClick={()=>{closeNavMore();onRedo();}}>{t("nav.redo")}</button>}
           </div>
         </div>
       ) : null}

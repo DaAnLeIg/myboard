@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
+import type { RoomRole } from "../utils/roomAccess";
 
 const BROADCAST_ADD_OBJECT = "collab-object-add";
 const BROADCAST_REMOVE_OBJECT = "collab-object-remove";
@@ -535,6 +536,7 @@ export function removeObjectByCollabId(
 
 export type UseRoomCollabInput = {
   enabled: boolean;
+  role:RoomRole;
   canvasesReady: boolean;
   isRestoringRef: React.MutableRefObject<boolean>;
   imgCanvasRef: React.RefObject<Canvas | null>;
@@ -548,6 +550,7 @@ export type UseRoomCollabInput = {
  */
 export function useRoomCollaboration({
   enabled,
+  role,
   canvasesReady,
   isRestoringRef,
   imgCanvasRef,
@@ -702,9 +705,10 @@ export function useRoomCollaboration({
         if (!request?.requester || request.roomId !== roomId || request.requester === clientIdRef.current || isRestoringRef.current) return;
         // Only the earliest active peer responds. This is a best-effort live catch-up,
         // not persistent server-side authorization or a durable collaboration log.
-        const peers = (Object.values(channel.presenceState()) as {clientId?: string; at?: string}[][]).flat()
-          .filter(p => p.clientId && p.clientId !== request.requester)
-          .sort((a,b) => String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
+        if(role==="viewer")return;
+        const peers = (Object.values(channel.presenceState()) as {clientId?: string; at?: string;role?:RoomRole}[][]).flat()
+          .filter(p => p.clientId && p.clientId !== request.requester && p.role!=="viewer")
+          .sort((a,b) => Number(b.role==="owner")-Number(a.role==="owner") || String(a.at).localeCompare(String(b.at)) || String(a.clientId).localeCompare(String(b.clientId)));
         if (peers[0]?.clientId !== clientIdRef.current) return;
         for (const layer of ["img", "text", "draw"] as const) {
           for (const object of getCanvas(layer)?.getObjects() ?? []) {
@@ -721,7 +725,7 @@ export function useRoomCollaboration({
       });
 
     const sendAdd = (payload: ObjectAddPayload) => {
-      if (isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
+      if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
       const data = {
@@ -733,7 +737,7 @@ export function useRoomCollaboration({
     };
 
     const sendRemove = (payload: ObjectRemovePayload) => {
-      if (isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
+      if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
       void channel
@@ -1090,6 +1094,7 @@ export function useRoomCollaboration({
               clientId: clientIdRef.current,
               name: nameRef.current,
               color: colorRef.current,
+              role,
               at: new Date().toISOString(),
             });
             clearTimeout(catchupTimer);
@@ -1129,7 +1134,7 @@ export function useRoomCollaboration({
       drawC.off("object:removed", onDrawLayerRemoved);
       void supabase.removeChannel(channel);
     };
-  }, [enabled, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
+  }, [enabled, role, canvasesReady, roomId, roomFull, getCanvas, isRestoringRef, imgCanvasRef, textCanvasRef, drawCanvasRef, boardContainerRef]);
 
   return {
     roomId,

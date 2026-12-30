@@ -11,6 +11,7 @@ import { type DrawingRow, deleteDrawingById, listDrawings } from "../utils/drawi
 import { useLibraryModal } from "../contexts/LibraryModalContext";
 import { useSavedWorksRefresh } from "../contexts/SavedWorksRefreshContext";
 import { cn } from "../utils/cn";
+import { rememberOwnedRoom,newOwnedRoom,buildInviteUrl } from "../utils/roomAccess";
 
 export default function LibraryModal() {
   const { t, localeBcp47 } = useLocale();
@@ -84,12 +85,14 @@ export default function LibraryModal() {
 
   const openOnBoard = (row: DrawingRow) => {
     close();
-    window.location.assign(`/?id=${encodeURIComponent(row.id)}&room=${encodeURIComponent(row.room_id || crypto.randomUUID())}`);
+    const room=row.room_id||newOwnedRoom();rememberOwnedRoom(room);
+    window.location.assign(`/?id=${encodeURIComponent(row.id)}&room=${encodeURIComponent(room)}`);
   };
 
   const shareDrawingLink = async (row: DrawingRow) => {
     const origin = typeof window !== "undefined" ? window.location.origin : "";
-    const url = row.room_id ? `${origin}/room/${encodeURIComponent(row.room_id)}?id=${encodeURIComponent(row.id)}` : `${origin}/?id=${encodeURIComponent(row.id)}`;
+    if(!row.room_id){openOnBoard(row);return;}
+    const url=buildInviteUrl(origin,row.room_id,"editor");
     try {
       if (typeof navigator !== "undefined" && navigator.share) {
         await navigator.share({
@@ -269,7 +272,7 @@ export default function LibraryModal() {
                     <p className="text-xs opacity-70">{new Date(d.updatedAt).toLocaleString(localeBcp47)}</p>
                     <button type="button" className={rowActionBtn + " ms-auto"}
                       aria-label={t("library.openAria", { name: d.name })}
-                      onClick={() => window.location.assign(`/?room=${encodeURIComponent(d.id.slice(6))}`)}>
+                      onClick={() => {const room=d.id.slice(6);rememberOwnedRoom(room);window.location.assign(`/?room=${encodeURIComponent(room)}`);}}>
                       <FolderOpen className="h-4 w-4" aria-hidden />
                     </button>
                   </li>
