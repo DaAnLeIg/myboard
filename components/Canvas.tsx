@@ -1345,7 +1345,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole }: CanvasProp
         if (local) {
           await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           const info = await db.projects.get(localSnapshotId);
-          if (!cancelled && (local.savedName||info?.name)) setDefaultWorkName(local.savedName||info!.name);
+          const restoredName=local.savedName||info?.name;
+          if (!cancelled && restoredName) setDefaultWorkName(restoredName);
           return;
         }
         if (drawingIdToLoad && navigator.onLine) {
