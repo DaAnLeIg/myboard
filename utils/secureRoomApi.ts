@@ -31,6 +31,39 @@ export function takeSecureInviteToken(url:URL):string|null{
   const token=new URLSearchParams(url.hash.slice(1)).get("inviteToken");
   return token&&tokenPattern.test(token)?token:null;
 }
+export const SECURE_MEDIA_BUCKET = "myboard-room-media";
+const imageMimeExtensions: Record<string,string> = {
+  "image/png":"png", "image/jpeg":"jpg", "image/webp":"webp", "image/gif":"gif"
+};
+/** Parse only secure entry routes. The caller must immediately replace the
+ * current URL with cleanUrl, before requests/analytics, and never persist token.
+ * Query-string role claims and legacy drawing IDs confer no access. */
+export function parseSecureRoomEntry(url:URL) {
+  const deep = /^\/room\/([^/]+)$/.exec(url.pathname);
+  if (!deep && url.pathname !== "/") throw new Error("Invalid room route");
+  const room = id(deep?.[1] ?? url.searchParams.get("room") ?? "");
+  if (url.searchParams.has("inviteToken")) throw new Error("Invitation must use fragment");
+  const values = new URLSearchParams(url.hash.slice(1)).getAll("inviteToken");
+  if (values.length > 1 || (values.length === 1 && !tokenPattern.test(values[0]))) {
+    throw new Error("Invalid invitation");
+  }
+  const clean = new URL("/",url.origin);
+  clean.searchParams.set("room",room);
+  return {room,token:values[0]??null,cleanUrl:clean.pathname+clean.search};
+}
+export function secureMediaPath(room:string,objectId:string,mime:string):string {
+  const extension=Object.prototype.hasOwnProperty.call(imageMimeExtensions,mime)?imageMimeExtensions[mime]:null;
+  if (!extension) throw new Error("Unsupported secure image format");
+  return id(room).toLowerCase()+"/"+id(objectId).toLowerCase()+"."+extension;
+}
+function validateMediaPath(room:string,path:string) {
+  const prefix=id(room).toLowerCase()+"/";
+  if(!path.startsWith(prefix) || !/^[0-9a-f-]{36}\.(png|jpg|webp|gif)$/.test(path.slice(prefix.length))) {
+    throw new Error("Invalid secure image path");
+  }
+  id(path.slice(prefix.length).split(".")[0]);
+  return path;
+}
 export function createSecureRoomApi(client:SupabaseClient) {
   let inFlight:Promise<void>|null=null;
   async function ensureSession(){
@@ -52,6 +85,25 @@ export function createSecureRoomApi(client:SupabaseClient) {
     return data;
   }
   return {
+    /** Read actual user-specific bytes through RLS. Never return public or
+     * signed URLs; callers may use a short-lived object URL and revoke it. */
+    async downloadMedia(room:string,path:string):Promise<Blob>{
+      const cleanPath=validateMediaPath(room,path);
+      await ensureSession();
+      const {data,error}=await client.storage.from(SECURE_MEDIA_BUCKET).download(cleanPath);
+      if(error)throw error;
+      if(!data)throw new Error("Secure image unavailable");
+      return data;
+    },
+    async uploadMedia(room:string,blob:Blob){
+      if(!blob.size||blob.size>10*1024*1024)throw new Error("Invalid secure image size");
+      const path=secureMediaPath(room,crypto.randomUUID(),blob.type);
+      await ensureSession();
+      const {error}=await client.storage.from(SECURE_MEDIA_BUCKET)
+        .upload(path,blob,{contentType:blob.type,upsert:false,cacheControl:"0"});
+      if(error)throw error;
+      return path;
+    },
     async createRoom(){
       const value=await rpc("mb_create_room");
       if(!validId(value))throw new Error("Invalid room ID");
