@@ -2,8 +2,13 @@
 
 import { useCallback, useEffect, useId, useState } from "react";
 import { FolderOpen, Loader2, RefreshCw, Share2, Trash2, X } from "lucide-react";
-import { listLocalDrafts, type LocalDraftInfo } from "../utils/localCanvasStore";
-import { db } from "../lib/db";
+import { listLocalDrafts, getLocalCanvasSnapshot, putLocalCanvasSnapshot, type LocalDraftInfo } from "../utils/localCanvasStore";
+import { db, upsertProjectLocal } from "../lib/db";
+import { restoreDeviceBoard } from "../utils/secureBoardRestore";
+import { createSecureRoomApi } from "../utils/secureRoomApi";
+import { supabase } from "../utils/supabaseClient";
+const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
+const secureApi=createSecureRoomApi(supabase);
 import { useLocale } from "../contexts/LocaleContext";
 import { useAppearance } from "../contexts/AppearanceContext";
 import { getBoardTheme } from "../lib/boardTheme";
@@ -37,6 +42,7 @@ export default function LibraryModal() {
       setDrafts(local.map((row, i) => ({ ...row, name: row.savedName || names[i]?.name || t("library.localDraft") })));
     } catch (e) { console.warn("Local draft listing failed", e); }
     try {
+      if(secureEnabled){setRows([]);return;}
       const data = await listDrawings();
       setRows(data);
     } catch (e) {
@@ -82,6 +88,29 @@ export default function LibraryModal() {
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [isOpen, close]);
+
+  const openDeviceDraft=async(d:LocalDraftInfo & {name:string})=>{
+    const original=d.id.slice(6);
+    if(!secureEnabled){rememberOwnedRoom(original);window.location.assign(`/?room=${encodeURIComponent(original)}`);return;}
+    setLoading(true);setError(null);
+    try{
+      const mappingKey="myboard.private-copy.v1:"+original;
+      const mapped=localStorage.getItem(mappingKey);
+      for(const candidate of [mapped,original]){
+        if(!candidate)continue;
+        try{const current=await secureApi.readRoom(candidate);if(current.role==="owner"){window.location.assign(`/?room=${encodeURIComponent(candidate)}`);return;}}
+        catch(e){if(typeof e!=="object"||e===null||!("code" in e)||e.code!=="42501")throw e;}
+      }
+      const local=await getLocalCanvasSnapshot(d.id);if(!local)throw Error("Device copy unavailable");
+      const result=await restoreDeviceBoard(secureApi,d.name,local.snapshot);
+      const id="draft:"+result.room;
+      await putLocalCanvasSnapshot(id,result.snapshot,false,result.name);
+      await upsertProjectLocal({id,name:result.name,updated_at:result.snapshot.savedAt});
+      localStorage.setItem(mappingKey,result.room);
+      window.location.assign(`/?room=${result.room}`);
+    }catch(e){console.warn("Private device restore failed",e);setError(t("library.loadErrDef"));}
+    finally{setLoading(false);}
+  };
 
   const openOnBoard = (row: DrawingRow) => {
     close();
@@ -273,7 +302,7 @@ export default function LibraryModal() {
                     <p className="text-xs opacity-70">{new Date(d.updatedAt).toLocaleString(localeBcp47)}</p>
                     <button type="button" className={rowActionBtn + " ms-auto"}
                       aria-label={t("library.openAria", { name: d.name })}
-                      onClick={() => {const room=d.id.slice(6);rememberOwnedRoom(room);window.location.assign(`/?room=${encodeURIComponent(room)}`);}}>
+                      disabled={loading} onClick={() => void openDeviceDraft(d)}>
                       <FolderOpen className="h-4 w-4" aria-hidden />
                     </button>
                   </li>
