@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { buildSecureInviteUrl, takeSecureInviteToken, createSecureRoomApi } from "../utils/secureRoomApi";
+import { buildSecureInviteUrl, takeSecureInviteToken, createSecureRoomApi, parseSecureRoomEntry, secureMediaPath, SECURE_MEDIA_BUCKET } from "../utils/secureRoomApi";
 const room="c85d8003-27bf-4a0d-9ad7-97bccd9dcbb1";
 const token="a".repeat(64);
 function mockClient(session:unknown=null){
@@ -54,5 +54,35 @@ describe("staged secure room API",()=>{
   const m=mockClient();
   await expect(m.api.joinRoom(room,"fake")).rejects.toThrow("Invalid invitation");
   expect(m.rpc).not.toHaveBeenCalled();
+ });
+});
+describe("secure room entry and private media",()=>{
+ it("strips fragment and ignores claimed URL roles before access is resolved",()=>{
+  const u=new URL(buildSecureInviteUrl("https://myboard.example",room,token));
+  u.searchParams.set("access","owner");
+  expect(parseSecureRoomEntry(u)).toEqual({room,token,cleanUrl:"/?room="+room});
+  expect(()=>parseSecureRoomEntry(new URL("https://myboard.example/?room="+room+"&inviteToken="+token))).toThrow();
+  expect(()=>parseSecureRoomEntry(new URL("https://myboard.example/room/"+room+"#inviteToken=bad"))).toThrow();
+ });
+ it("accepts only supported private storage formats",()=>{
+  expect(secureMediaPath(room,room,"image/png")).toBe(room+"/"+room+".png");
+  expect(()=>secureMediaPath(room,room,"image/svg+xml")).toThrow();
+  expect(()=>secureMediaPath("../rooms",room,"image/png")).toThrow();
+ });
+ it("uses only private bucket and propagates server denial",async()=>{
+  const blob=new Blob(["image"],{type:"image/png"});
+  const upload=vi.fn(async()=>({error:null}));
+  const download=vi.fn(async()=>({data:blob,error:null as unknown}));
+  const from=vi.fn(()=>({upload,download}));
+  const client={auth:{getSession:async()=>({data:{session:{user:{id:room}}},error:null})},storage:{from}} as unknown as SupabaseClient;
+  const api=createSecureRoomApi(client);
+  const path=await api.uploadMedia(room,blob);
+  expect(path).toMatch(new RegExp("^"+room+"/[0-9a-f-]+\\.png$"));
+  expect(from).toHaveBeenCalledWith(SECURE_MEDIA_BUCKET);
+  expect(upload).toHaveBeenCalledWith(path,blob,{contentType:"image/png",upsert:false,cacheControl:"0"});
+  expect(await api.downloadMedia(room,path)).toBe(blob);
+  await expect(api.downloadMedia("00000000-0000-4000-8000-000000000002",path)).rejects.toThrow();
+  download.mockResolvedValue({data:blob,error:{message:"Forbidden"}});
+  await expect(api.downloadMedia(room,path)).rejects.toMatchObject({message:"Forbidden"});
  });
 });
