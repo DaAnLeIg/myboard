@@ -55,11 +55,13 @@ export default function RootLayout({
         <Script id="register-sw" strategy="afterInteractive">
           {`
             if ("serviceWorker" in navigator) {
-              window.addEventListener("load", function () {
-                navigator.serviceWorker.register("/sw.js").catch(function (err) {
+              const register = function () {
+                navigator.serviceWorker.register("/sw.js", { updateViaCache: "none" }).catch(function (err) {
                   console.warn("Service worker registration failed:", err);
                 });
-              });
+              };
+              if (document.readyState === "complete") register();
+              else window.addEventListener("load", register, { once: true });
             }
           `}
         </Script>
