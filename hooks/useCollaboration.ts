@@ -11,6 +11,10 @@ import {
 import { decode as decodeMsgPack, encode as encodeMsgPack } from "@msgpack/msgpack";
 import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
+import { createSecureRoomApi } from "../utils/secureRoomApi";
+import { createSecureRoomSync } from "../utils/secureRoomSync";
+const secureRoomsEnabled = process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS === "1";
+const secureApi = createSecureRoomApi(supabase);
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import type { RoomRole } from "../utils/roomAccess";
@@ -332,6 +336,7 @@ export async function upsertObjectOnCanvas(
   raw: Record<string, unknown>,
   getCanvas: (layer: LayerId) => Canvas | null,
   isApplyingRemoteRef: { current: boolean },
+  allowPrivateImage = false,
 ): Promise<void> {
   const data = unwrapDrawEvent(raw);
   const canvas = getCanvas(layer);
@@ -347,7 +352,7 @@ export async function upsertObjectOnCanvas(
   try {
     if (isFabricImageType(data.type as string) && typeof (data as { src?: string }).src === "string") {
       const src = (data as { src: string }).src;
-      const isRemote = src.startsWith("http://") || src.startsWith("https://");
+      const isRemote = src.startsWith("http://") || src.startsWith("https://") || (allowPrivateImage && src.startsWith("data:image/"));
       if (!isRemote) {
         return;
       }
@@ -620,12 +625,35 @@ export function useRoomCollaboration({
     }
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const channel = supabase.channel(`board:${roomId}`) as any;
+    const channel = secureRoomsEnabled
+      ? supabase.channel(`myboard-secure:${roomId}`, { config: { private: true } }) as any
+      : supabase.channel(`board:${roomId}`) as any;
 
     let remoteQueue = Promise.resolve();
     const liveChanges = new Set<string>();
     let active = true;
+    const secureSync = secureRoomsEnabled ? createSecureRoomSync({room:roomId,api:secureApi,
+      apply:async object=>{
+        if(!active)return;
+        if(object.deleted){removeObjectByCollabId(object.layer,object.id,getCanvas,isApplyingRemoteRef);return;}
+        if(!object.payload)return;
+        const data={...object.payload,[COLLAB_ID_KEY]:object.id};
+        if(object.layer==="img"){
+          const path=data[STORAGE_PATH_KEY];
+          if(typeof path!=="string")throw new Error("Private image path required");
+          const blob=await secureApi.downloadMedia(roomId,path);
+          if(!active)return;
+          data.src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
+        }
+        if(active)await upsertObjectOnCanvas(object.layer,data,getCanvas,isApplyingRemoteRef,true);
+      },
+      onDenied:()=>{if(active)window.dispatchEvent(new CustomEvent("myboard-room-access-denied",{detail:roomId}));},
+      onError:()=>{if(active)window.dispatchEvent(new Event("myboard-secure-sync-error"));},
+      onRole:next=>{if(active&&next!==role)window.dispatchEvent(new CustomEvent("myboard-room-role-changed",{detail:{room:roomId,role:next}}));}
+    }):null;
+    if(secureSync)void secureSync.start();
     const onObjectAdd = (message: { payload?: ObjectAddPayload }) => {
+      if(secureSync)return; // Board data is accepted only from the server snapshot.
       const p = unpackPayload<ObjectAddPayload>(message.payload);
       if (!p || p.type !== "collab-object-add" || p.roomId !== roomId) {
         return;
@@ -647,6 +675,7 @@ export function useRoomCollaboration({
     };
 
     const onObjectRemove = (message: { payload?: ObjectRemovePayload }) => {
+      if(secureSync)return;
       const p = unpackPayload<ObjectRemovePayload>(message.payload);
       if (!p || p.type !== "collab-object-remove" || p.roomId !== roomId) {
         return;
@@ -710,6 +739,7 @@ export function useRoomCollaboration({
       .on("broadcast", { event: BROADCAST_REMOVE_OBJECT }, onObjectRemove)
       .on("broadcast", { event: BROADCAST_CURSOR }, onCur)
       .on("broadcast", { event: SNAPSHOT_REQUEST }, (message: { payload?: { roomId?: string; requester?: string } }) => {
+        if(secureSync)return;
         const request = message.payload;
         if (!request?.requester || request.roomId !== roomId || request.requester === clientIdRef.current || isRestoringRef.current) return;
         // Only the earliest active peer responds. This is a best-effort live catch-up,
@@ -739,6 +769,16 @@ export function useRoomCollaboration({
       if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
+      if(secureSync){
+        const object=unwrapDrawEvent(payload.object);const id=object[COLLAB_ID_KEY];
+        if(typeof id!=="string")return;
+        if(payload.layer==="img"){
+          if(typeof object[STORAGE_PATH_KEY]!=="string"||!String(object[STORAGE_PATH_KEY]).startsWith(roomId+"/"))return;
+          delete object.src; // Private bytes never enter a broadcast or database JSON.
+          delete object.crossOrigin;
+        }
+        secureSync.change({id,layer:payload.layer,payload:object,deleted:false});return;
+      }
       const data = {
         type: "broadcast",
         event: BROADCAST_ADD_OBJECT,
@@ -751,6 +791,7 @@ export function useRoomCollaboration({
       if (role==="viewer" || isApplyingRemoteRef.current || isRestoringRef.current || roomFullRef.current) {
         return;
       }
+      if(secureSync){secureSync.change({id:payload.collabId,layer:payload.layer,payload:null,deleted:true});return;}
       void channel
         .send({
           type: "broadcast",
@@ -840,7 +881,7 @@ export function useRoomCollaboration({
       }
       ensureCollabId(obj);
       const src = getRemoteImageSrc(obj);
-      if (!src) {
+      if (!src && !secureSync) {
         return;
       }
       const storagePath = (obj as FabricObject & { get: (k: string) => unknown }).get(
@@ -1112,6 +1153,7 @@ export function useRoomCollaboration({
               at: new Date().toISOString(),
             });
             clearTimeout(catchupTimer);
+            if(secureSync)return;
             catchupTimer = setTimeout(() => {
               if (!active || roomFullRef.current) return;
               void channel.send({ type: "broadcast", event: SNAPSHOT_REQUEST,
@@ -1126,6 +1168,7 @@ export function useRoomCollaboration({
 
     return () => {
       active = false;
+      secureSync?.stop();
       setPresence([]);
       setParticipants(0);
       clearTimeout(catchupTimer);
