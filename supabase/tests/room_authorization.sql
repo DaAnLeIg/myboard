@@ -108,3 +108,58 @@ begin
   raise notice 'Room authorization checks passed';
 end$$;
 reset role;
+
+-- Media policy tests use a minimal mock Storage schema with deliberately broad legacy policies.
+create schema storage;
+create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]);
+create table storage.objects(id uuid default gen_random_uuid(),bucket_id text not null,name text not null);
+alter table storage.objects enable row level security;
+grant usage on schema storage to anon,authenticated;
+grant select,insert,update,delete on storage.objects to anon,authenticated;
+create policy legacy_broad on storage.objects for all to public using(true) with check(true);
+insert into storage.objects(bucket_id,name) values('images','legacy.png');
+\ir ../sql/staged_room_media.sql
+set role authenticated;
+do $$
+declare
+ owner_id constant uuid:='00000000-0000-4000-8000-000000000021';
+ editor_id constant uuid:='00000000-0000-4000-8000-000000000022';
+ viewer_id constant uuid:='00000000-0000-4000-8000-000000000023';
+ outsider_id constant uuid:='00000000-0000-4000-8000-000000000024';
+ room uuid; second_room uuid; e jsonb; v jsonb; path text; other_path text;
+begin
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ room:=public.mb_create_room(); second_room:=public.mb_create_room();
+ e:=public.mb_make_invite(room,'editor'); v:=public.mb_make_invite(room,'viewer');
+ for n in 1..7 loop perform public.mb_make_invite(room,'viewer'); end loop;
+ begin perform public.mb_make_invite(room,'viewer'); raise exception 'Tenth invitation admitted'; exception when invalid_parameter_value then null; end;
+ path:=room::text||'/'||gen_random_uuid()::text||'.png';
+ other_path:=second_room::text||'/'||gen_random_uuid()::text||'.png';
+ insert into storage.objects(bucket_id,name) values('myboard-room-media',path),('myboard-room-media',other_path);
+ perform set_config('request.jwt.claim.sub',viewer_id::text,true);
+ perform public.mb_join_room(room,v->>'token');
+ if (select count(*) from storage.objects where bucket_id='myboard-room-media')<>1 then raise exception 'Viewer media isolation failed'; end if;
+ begin insert into storage.objects(bucket_id,name) values('myboard-room-media',path); raise exception 'Viewer uploaded'; exception when insufficient_privilege then null; end;
+ perform set_config('request.jwt.claim.sub',editor_id::text,true);
+ perform public.mb_join_room(room,e->>'token');
+ insert into storage.objects(bucket_id,name) values('myboard-room-media',room::text||'/'||gen_random_uuid()::text||'.jpg');
+ begin insert into storage.objects(bucket_id,name) values('myboard-room-media',other_path); raise exception 'Cross-room write'; exception when insufficient_privilege then null; end;
+ update storage.objects set name='bad' where bucket_id='myboard-room-media';
+ if found then raise exception 'Editor modified immutable file'; end if;
+ delete from storage.objects where bucket_id='myboard-room-media';
+ if found then raise exception 'Editor deleted physical file'; end if;
+ perform set_config('request.jwt.claim.sub',outsider_id::text,true);
+ if exists(select 1 from storage.objects where bucket_id='myboard-room-media') then raise exception 'Outsider read'; end if;
+ if not exists(select 1 from storage.objects where bucket_id='images') then raise exception 'Legacy media changed'; end if;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform public.mb_manage_invite(room,(e->>'inviteId')::uuid,'revoke');
+ perform set_config('request.jwt.claim.sub',editor_id::text,true);
+ if exists(select 1 from storage.objects where bucket_id='myboard-room-media') then raise exception 'Revoked editor read'; end if;
+ raise notice 'Private media and invitation-limit checks passed';
+end$$;
+reset role;
+set role anon;
+do $$begin
+ if exists(select 1 from storage.objects where bucket_id='myboard-room-media') then raise exception 'Unauthenticated media read'; end if;
+end$$;
+reset role;
