@@ -25,6 +25,7 @@ import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import { ShapeHandles } from "./ShapeHandles";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
+import { restoreDeviceBoard } from "../utils/secureBoardRestore";
 import { supabase } from "../utils/supabaseClient";
 const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
 const secureApi=createSecureRoomApi(supabase);
@@ -1349,7 +1350,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         const local = await getLocalCanvasSnapshot(localSnapshotId)??(drawingIdToLoad?await getLocalCanvasSnapshot(drawingIdToLoad):null);
         if (cancelled) return;
         if (local) {
-          await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
+          // Private rooms hydrate objects from the authoritative server only. A stale device cache must not overwrite them.
+          if(!secureEnabled)await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           const info = await db.projects.get(localSnapshotId);
           const restoredName=local.savedName||info?.name;
           if (!cancelled && restoredName) setDefaultWorkName(restoredName);
@@ -1384,7 +1386,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       } catch (e) {
         if (!cancelled) {
           const local = await getLocalCanvasSnapshot(localSnapshotId).catch(() => null);
-          if (local && !cancelled) await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
+          if (!secureEnabled && local && !cancelled) await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           console.warn("Restore failed", e);
           bumpNetworkError();
         }
@@ -1672,8 +1674,9 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     if (!window.confirm(t("project.importConfirm"))) return;
     clearTextEditingVisuals();
     await persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true });
-    const room = secureEnabled?await secureApi.createRoom():newOwnedRoom(), id = `draft:${room}`;
-    const fresh = freshBoardIdentity(snapshot, () => crypto.randomUUID());
+    const recovered=secureEnabled?await restoreDeviceBoard(secureApi,name,snapshot):null;
+    const room = recovered?.room??newOwnedRoom(), id = `draft:${room}`;
+    const fresh = recovered?.snapshot??freshBoardIdentity(snapshot, () => crypto.randomUUID());
     await putLocalCanvasSnapshot(id, fresh, true);
     await upsertProjectLocal({ id, name, updated_at: fresh.savedAt });
     window.location.assign(`/?room=${room}`);
