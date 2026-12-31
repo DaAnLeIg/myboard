@@ -128,6 +128,7 @@ export type InsertImageFromFileContext = {
   onRequestSave: () => void;
   getLastInsertedImage: () => fabric.FabricImage | null;
   setLastInsertedImage: (image: fabric.FabricImage | null) => void;
+  uploadPrivate?: (file:File)=>Promise<string>;
 };
 
 /**
@@ -145,7 +146,10 @@ export async function insertImageFromFile(
     : "png";
   let source: string;
   let storagePath: string | undefined;
-  try {
+  if(ctx.uploadPrivate){
+    storagePath=await ctx.uploadPrivate(file);
+    source=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
+  }else try {
     if (!navigator.onLine) throw new Error("Offline");
     const uploaded = await uploadImageBlob(file, { contentType: file.type || "image/png", extension: ext });
     source = uploaded.publicUrl;
