@@ -1,0 +1,72 @@
+import {test,expect,type BrowserContext} from "@playwright/test";
+import {randomUUID} from "node:crypto";
+type Role="owner"|"viewer"|"editor"|"outsider";
+type Item={id:string;layer:string;payload:Record<string,unknown>|null;revision:number;deleted:boolean};
+test.describe("private room browser contract (isolated mock transport)",()=>{
+ test.skip(process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS!=="1","Requires private-mode build");
+ test("owner saves, invited viewer reads, outsider and revoked editor are denied",async({browser})=>{
+  const room=randomUUID(),invite=randomUUID(),secret="a".repeat(64),editSecret="b".repeat(64);
+  const records=new Map<string,Item>();let revoked=false,joinedViewer=false,joinedEditor=false,legacyCalls=0;
+  const contexts:BrowserContext[]=[];
+  async function client(who:Role){
+   const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
+   contexts.push(ctx);const actor=randomUUID();
+   const sessionUser={id:actor,aud:"authenticated",role:"authenticated",app_metadata:{provider:"anonymous"},user_metadata:{},created_at:new Date().toISOString(),is_anonymous:true};
+   const jwt=[{alg:"HS256",typ:"JWT"},{sub:actor,role:"authenticated",aud:"authenticated",exp:Math.floor(Date.now()/1000)+3600}].map(x=>Buffer.from(JSON.stringify(x)).toString("base64url")).join(".")+".test";
+   await ctx.route("https://example.supabase.co/**",async route=>{
+    const req=route.request(),path=new URL(req.url()).pathname;
+    const reply=(body:unknown,status=200)=>route.fulfill({status,json:body,headers:{"access-control-allow-origin":"*","access-control-allow-headers":"*","access-control-allow-methods":"GET, POST, OPTIONS"}});
+    if(req.method()==="OPTIONS")return reply({});
+    if(path.endsWith("/auth/v1/signup")||path.endsWith("/auth/v1/token"))return reply({access_token:jwt,token_type:"bearer",expires_in:3600,refresh_token:"mock",user:sessionUser});
+    if(path.endsWith("/auth/v1/user"))return reply(sessionUser);
+    if(!path.includes("/rest/v1/rpc/")){legacyCalls++;return reply({code:"42501",message:"Unexpected legacy path"},403);}
+    const fn=path.split("/").at(-1),args=req.postDataJSON()??{};
+    const denial=()=>reply({code:"42501",message:"Room access denied",details:null,hint:null},403);
+    if(fn==="mb_create_room")return who==="owner"?reply(room):denial();
+    if(args.p_room!==room)return denial();
+    if(fn==="mb_join_room"){
+     if(who==="viewer"&&args.p_token===secret){joinedViewer=true;return reply("viewer");}
+     if(who==="editor"&&args.p_token===editSecret){joinedEditor=true;return reply("editor");}
+     return denial();
+    }
+    if(who==="outsider"||(who==="viewer"&&!joinedViewer)||(who==="editor"&&(!joinedEditor||revoked)))return denial();
+    if(fn==="mb_read_room")return reply({role:who,objects:[...records.values()]});
+    if(fn==="mb_make_invite"&&who==="owner")return reply({inviteId:invite,token:secret});
+    if(fn==="mb_list_invites"&&who==="owner")return reply([]);
+    if(fn==="mb_write_object"&&who!=="viewer"){
+     const revision=(records.get(args.p_id)?.revision??0)+1;
+     records.set(args.p_id,{id:args.p_id,layer:args.p_layer,payload:args.p_payload,revision,deleted:args.p_delete});
+     return reply(revision);
+    }
+    return denial();
+   });
+   const page=await ctx.newPage();return page;
+  }
+  try{
+   const owner=await client("owner");
+   await owner.goto("/");await expect(owner).toHaveURL(new RegExp("room="+room));
+   await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   await owner.getByRole("button",{name:"Insert new text",exact:true}).click();
+   await expect.poll(()=>owner.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
+   await owner.keyboard.insertText("Private browser QA");
+   await expect.poll(()=>[...records.values()].some(r=>String(r.payload?.text).includes("Private browser QA"))).toBe(true);
+   await owner.reload();await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   const viewer=await client("viewer");
+   await viewer.goto("/room/"+room+"#inviteToken="+secret);
+   await expect(viewer.locator("canvas.upper-canvas")).toHaveCount(3);
+   await expect(viewer).toHaveURL(new RegExp("/\\?room="+room+"$"));
+   await expect(viewer.getByTestId("read-only-board")).toHaveCount(1);
+   await expect(viewer.getByRole("toolbar")).toHaveCount(0);
+   const editor=await client("editor");
+   await editor.goto("/room/"+room+"#inviteToken="+editSecret);
+   await expect(editor.getByRole("toolbar")).toHaveCount(1);
+   revoked=true;
+   await expect(editor.getByRole("alert")).toContainText("Room access unavailable",{timeout:10000});
+   await expect(editor.locator("canvas.upper-canvas")).toHaveCount(0);
+   const outsider=await client("outsider");
+   await outsider.goto("/?room="+room+"&access=owner");
+   await expect(outsider.getByRole("alert")).toContainText("Room access unavailable");
+   expect(legacyCalls).toBe(0);
+  }finally{await Promise.all(contexts.map(c=>c.close()));}
+ });
+});
