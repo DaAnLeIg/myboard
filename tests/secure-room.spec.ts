@@ -50,22 +50,31 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    await expect.poll(()=>owner.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
    await owner.keyboard.insertText("Private browser QA");
    await expect.poll(()=>[...records.values()].some(r=>String(r.payload?.text).includes("Private browser QA"))).toBe(true);
+   const visibleText=async(p:typeof owner)=>p.locator("canvas.lower-canvas").nth(1).evaluate(el=>{
+    const c=el as HTMLCanvasElement,ctx=c.getContext("2d")!;
+    if(!c.width||!c.height)return false;
+    const pixels=ctx.getImageData(0,0,c.width,c.height).data;
+    for(let k=0;k<pixels.length;k+=4)if(pixels[k+3]>100&&pixels[k]<100&&pixels[k+1]<100&&pixels[k+2]<100)return true;
+    return false;
+   });
    await owner.reload();await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   await expect.poll(()=>visibleText(owner)).toBe(true);
    const viewer=await client("viewer");
    await viewer.goto("/room/"+room+"#inviteToken="+secret);
    await expect(viewer.locator("canvas.upper-canvas")).toHaveCount(3);
    await expect(viewer).toHaveURL(new RegExp("/\\?room="+room+"$"));
    await expect(viewer.getByTestId("read-only-board")).toHaveCount(1);
    await expect(viewer.getByRole("toolbar")).toHaveCount(0);
+   await expect.poll(()=>visibleText(viewer)).toBe(true);
    const editor=await client("editor");
    await editor.goto("/room/"+room+"#inviteToken="+editSecret);
    await expect(editor.getByRole("toolbar")).toHaveCount(1);
    revoked=true;
-   await expect(editor.getByRole("alert")).toContainText("Room access unavailable",{timeout:10000});
+   await expect(editor.getByRole("alert").filter({hasText:"Room access unavailable"})).toContainText("Room access unavailable",{timeout:10000});
    await expect(editor.locator("canvas.upper-canvas")).toHaveCount(0);
    const outsider=await client("outsider");
    await outsider.goto("/?room="+room+"&access=owner");
-   await expect(outsider.getByRole("alert")).toContainText("Room access unavailable");
+   await expect(outsider.getByRole("alert").filter({hasText:"Room access unavailable"})).toContainText("Room access unavailable");
    expect(legacyCalls).toBe(0);
   }finally{await Promise.all(contexts.map(c=>c.close()));}
  });
