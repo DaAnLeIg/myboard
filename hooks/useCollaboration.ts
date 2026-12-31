@@ -637,7 +637,7 @@ export function useRoomCollaboration({
         if(!active)return;
         if(object.deleted){removeObjectByCollabId(object.layer,object.id,getCanvas,isApplyingRemoteRef);return;}
         if(!object.payload)return;
-        const data={...object.payload,[COLLAB_ID_KEY]:object.id};
+        const data:Record<string,unknown>={...object.payload,[COLLAB_ID_KEY]:object.id};
         if(object.layer==="img"){
           const path=data[STORAGE_PATH_KEY];
           if(typeof path!=="string")throw new Error("Private image path required");
