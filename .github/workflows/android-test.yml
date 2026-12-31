@@ -1,0 +1,42 @@
+name: Android test APK
+on:
+  push:
+    branches: [MyBoard-android]
+    paths: ['android/**', '.github/workflows/android-test.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build-test-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and verify debug APK using Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?Android SDK required}"
+          platform="$(find "$sdk/platforms" -maxdepth 1 -type d -name 'android-*' | sort -V | tail -1)"
+          tools="$(find "$sdk/build-tools" -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)"
+          test -f "$platform/android.jar"
+          test -x "$tools/aapt2"
+          mkdir -p build/android/{gen,classes,dex,res/drawable}
+          cp public/icon-192.png build/android/res/drawable/myboard_icon.png
+          "$tools/aapt2" compile --dir build/android/res -o build/android/resources.zip
+          "$tools/aapt2" link -I "$platform/android.jar" --manifest android/AndroidManifest.xml --java build/android/gen --min-sdk-version 26 --target-sdk-version 34 --version-code 1 --version-name 0.1-test -o build/android/unsigned.apk build/android/resources.zip
+          find android/src build/android/gen -name '*.java' -print0 | xargs -0 javac --release 8 -classpath "$platform/android.jar" -d build/android/classes
+          jar cf build/android/classes.jar -C build/android/classes .
+          "$tools/d8" --lib "$platform/android.jar" --min-api 26 --output build/android/dex build/android/classes.jar
+          zip -j build/android/unsigned.apk build/android/dex/classes.dex
+          "$tools/zipalign" -f -p 4 build/android/unsigned.apk build/android/aligned.apk
+          keytool -genkeypair -keystore build/android/local-test.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 365 -dname "CN=MyBoard Local Test" -noprompt
+          "$tools/apksigner" sign --ks build/android/local-test.keystore --ks-pass pass:android --key-pass pass:android --out build/android/MyBoard-test.apk build/android/aligned.apk
+          "$tools/apksigner" verify --verbose build/android/MyBoard-test.apk
+          "$tools/aapt2" dump badging build/android/MyBoard-test.apk | sed -n '1,12p'
+          sha256sum build/android/MyBoard-test.apk
+          # Tiny public debug-only APK; no external artifact storage or paid services.
+          # Encode in CI output so it can be retrieved for local device testing.
+          echo MYBOARD_TEST_APK_BEGIN
+          base64 -w 76 build/android/MyBoard-test.apk
+          echo MYBOARD_TEST_APK_END
