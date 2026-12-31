@@ -24,6 +24,10 @@ import { shapePath, isShapeTool, type ShapeTool } from "../utils/shapePath";
 import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import { ShapeHandles } from "./ShapeHandles";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
+import { createSecureRoomApi } from "../utils/secureRoomApi";
+import { supabase } from "../utils/supabaseClient";
+const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
+const secureApi=createSecureRoomApi(supabase);
 import type { DocumentFileFormat } from "./FileActionDialog";
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {
@@ -833,7 +837,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       clearTextEditingVisuals();
       const snapshot = snapshotFromCanvases(img, text, draw);
       await persistSnapshotLocally(snapshot, { pendingSync: true });
-      window.location.assign(`/?room=${newOwnedRoom()}`);
+      window.location.assign(`/?room=${secureEnabled?await secureApi.createRoom():newOwnedRoom()}`);
     } catch (e) {
       console.warn("Could not preserve current document", e);
       bumpNetworkError();
@@ -1351,6 +1355,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
           if (!cancelled && restoredName) setDefaultWorkName(restoredName);
           return;
         }
+        if(secureEnabled)return; // Secure rooms never load cloud content from legacy public tables.
         if (drawingIdToLoad && navigator.onLine) {
           const drawing = await getDrawingById(drawingIdToLoad);
           if (cancelled) return;
@@ -1667,7 +1672,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     if (!window.confirm(t("project.importConfirm"))) return;
     clearTextEditingVisuals();
     await persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true });
-    const room = newOwnedRoom(), id = `draft:${room}`;
+    const room = secureEnabled?await secureApi.createRoom():newOwnedRoom(), id = `draft:${room}`;
     const fresh = freshBoardIdentity(snapshot, () => crypto.randomUUID());
     await putLocalCanvasSnapshot(id, fresh, true);
     await upsertProjectLocal({ id, name, updated_at: fresh.savedAt });
@@ -1712,6 +1717,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     beginNetworkOp();
     try {
       await insertImageFromFile(file, imgCanvas, {
+        ...(secureEnabled?{uploadPrivate:(f:File)=>secureApi.uploadMedia(collabRoomId,f)}:{}),
         getBoardContainerWidth: () => boardContainerRef.current?.clientWidth ?? 0,
         getFallbackCanvasWidth: () => Math.floor(window.innerWidth * 0.8),
         onRecalcHeight: () => recalcDocumentHeightRef.current?.(),
