@@ -2,6 +2,11 @@ import type { CanvasSnapshot } from "./drawingsApi";
 import type { createSecureRoomApi, SecureLayer } from "./secureRoomApi";
 import { freshBoardIdentity, projectObjects, validatePortableBoard } from "./portableBoard";
 type Api=Pick<ReturnType<typeof createSecureRoomApi>,"createRoom"|"uploadMedia"|"writeObject"|"readRoom">;
+function canonical(value:unknown):string{
+ if(value===null||typeof value!=="object")return JSON.stringify(value);
+ if(Array.isArray(value))return "["+value.map(canonical).join(",")+"]";
+ const rec=value as Record<string,unknown>;return "{"+Object.keys(rec).sort().map(k=>JSON.stringify(k)+":"+canonical(rec[k])).join(",")+"}";
+}
 const layers=[["imgLayer","img"],["textLayer","text"],["drawLayer","draw"]] as const;
 /** Copies only a device-provided snapshot. Never claims a legacy cloud room,
  * reads a public URL, or updates the source. A failed copy is not opened. */
@@ -27,7 +32,7 @@ export async function restoreDeviceBoard(api:Api,name:string,source:CanvasSnapsh
   await api.writeObject(room,{id:String(object.mbCollabId),layer,payload:object,base:0,deleted:false});
  }
  const restored=await api.readRoom(room);
- const expected=new Map(prepared.map(item=>[item.object.mbCollabId,item.layer]));
- if(restored.role!=="owner"||restored.objects.length!==prepared.length||restored.objects.some(item=>item.deleted||item.revision!==1||expected.get(item.id)!==item.layer))throw new Error("Private restore verification failed");
+ const expected=new Map(prepared.map(item=>[item.object.mbCollabId,item]));
+ if(restored.role!=="owner"||restored.objects.length!==prepared.length||restored.objects.some(item=>{const match=expected.get(item.id);return item.deleted||item.revision!==1||match?.layer!==item.layer||canonical(match.object)!==canonical(item.payload);}))throw new Error("Private restore verification failed");
  return {room,snapshot,name:validated.name};
 }
