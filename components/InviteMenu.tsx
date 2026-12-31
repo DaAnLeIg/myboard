@@ -1,11 +1,15 @@
 "use client";
-import {useEffect,useState,type ReactElement} from "react";
+import {useEffect,useRef,useState,type ReactElement} from "react";
 import {MessageCircle,Camera,Users,Mail,Send,Copy,UserPlus} from "lucide-react";
 import {useLocale} from "../contexts/LocaleContext";
 import {Popover,PopoverTrigger,PopoverContent} from "./ui/popover";
 import {buildInviteUrl,type GuestRole,type RoomRole} from "../utils/roomAccess";
 import {readInvitations,writeInvitations,markJoined,connectedInviteIds,invitationStatus,type Invitation,type RoomPresence} from "../utils/invitationPresence";
 import {cn} from "../utils/cn";
+import {createSecureRoomApi,buildSecureInviteUrl} from "../utils/secureRoomApi";
+import {supabase} from "../utils/supabaseClient";
+const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
+const secureApi=createSecureRoomApi(supabase);
 const CHANNELS=[["whatsapp","WhatsApp",MessageCircle],["instagram","Instagram",Camera],["facebook","Facebook",Users],["email","Email",Mail],["telegram","Telegram",Send]] as const;
 type Channel=typeof CHANNELS[number][0];
 export function InviteMenu({children,room,role,presence,dark,ivory}:{children:ReactElement;room:string;role:RoomRole;presence:RoomPresence[];dark:boolean;ivory:boolean}){
@@ -17,8 +21,22 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
   const [name,setName]=useState("");
   const [records,setRecords]=useState<Invitation[]>([]);
   const online=connectedInviteIds(presence);
+  const secureLinks=useRef(new Map<string,string>());
   useEffect(()=>{
     if(role!=="owner")return;
+    if(secureEnabled){
+      let active=true;
+      const refresh=async()=>{
+        try{
+          const labels=readInvitations(room,localStorage);
+          const actual=await secureApi.listInvites(room);
+          if(!active)return;
+          setRecords(actual.filter(r=>!r.revokedAt).map((r,i)=>({id:r.inviteId,name:labels.find(l=>l.id===r.inviteId)?.name??t("invite.guestNumber",{n:i+1}),role:r.role,createdAt:Date.parse(r.createdAt),...(r.joined?{joinedAt:Date.parse(r.createdAt)}:{})})));
+        }catch{if(active)setRecords([]);}
+      };
+      void refresh();const id=setInterval(()=>{if(open)void refresh();},3000);
+      return()=>{active=false;clearInterval(id);};
+    }
     const refresh=()=>{
       const prior=readInvitations(room,localStorage),next=markJoined(prior,presence);
       if(next.some((r,i)=>r.joinedAt!==prior[i]?.joinedAt)){try{writeInvitations(room,next,localStorage);}catch{}}
@@ -27,9 +45,18 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
     refresh();
     window.addEventListener("storage",refresh);window.addEventListener("myboard-invites-changed",refresh);
     return()=>{window.removeEventListener("storage",refresh);window.removeEventListener("myboard-invites-changed",refresh);};
-  },[room,role,presence,open]);
-  const invite=()=>{
+  },[room,role,presence,open,t]);
+  const invite=async()=>{
     const prior=readInvitations(room,localStorage);
+    if(secureEnabled){
+      try{
+        const created=await secureApi.makeInvite(room,access);
+        const record:Invitation={id:created.inviteId,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
+        try{writeInvitations(room,[...prior,record],localStorage);}catch{/* Local labels are optional; authorization stays on server. */}
+        const url=buildSecureInviteUrl(window.location.origin,room,created.token);
+        secureLinks.current.set(record.id,url);setRecords(old=>[...old,record]);setName("");return url;
+      }catch{setMessage(t("invite.storageFailed"));return null;}
+    }
     const id=crypto.randomUUID(),record:Invitation={id,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
     try{writeInvitations(room,[...prior,record],localStorage);}
     catch{setMessage(t("invite.storageFailed"));return null;}
@@ -43,7 +70,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
   };
   const send=async(channel:Channel)=>{
     setMessage("");setManualLink("");
-    const url=invite();if(!url)return;
+    const url=await invite();if(!url)return;
     const text=t("share.joinText",{url});
     if(channel==="whatsapp"){window.open("https://wa.me/?text="+encodeURIComponent(text),"_blank","noopener,noreferrer");return;}
     if(channel==="telegram"){window.open("https://t.me/share/url?url="+encodeURIComponent(url)+"&text="+encodeURIComponent(t("share.subject")),"_blank","noopener,noreferrer");return;}
@@ -71,7 +98,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
             </fieldset>
             <div className="flex flex-col gap-0.5">
               {CHANNELS.map(([key,label,Icon])=><button type="button" key={key} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10" onClick={()=>void send(key)}><Icon className="h-4 w-4 shrink-0"/><span className="break-words min-w-0">{key==="email"?t("invite.email"):label}</span></button>)}
-              <button type="button" onClick={()=>{setMessage("");setManualLink("");const url=invite();if(url)void copy(url);}} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10"><Copy className="h-4 w-4 shrink-0"/>{t("share.copyLink")}</button>
+              <button type="button" onClick={()=>{setMessage("");setManualLink("");void invite().then(url=>{if(url)void copy(url);});}} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10"><Copy className="h-4 w-4 shrink-0"/>{t("share.copyLink")}</button>
             </div>
           </section>
           <section className="min-w-0 border-s border-current/15 ps-2 sm:ps-3" aria-label={t("invite.list")}>
@@ -85,7 +112,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
               {records.map(r=>{const status=invitationStatus(r,online);return <li key={r.id} data-testid="invited-user" data-invite-status={status} className={cn("rounded-lg border p-1.5",status==="online"?"border-emerald-500/40 text-emerald-700 dark:text-emerald-300":"border-blue-500/35 text-blue-700 dark:text-blue-300")}>
                 <div className="flex items-start gap-1"><span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full",status==="online"?"bg-emerald-500":"bg-blue-500")}/><span className="min-w-0 break-words text-xs font-medium">{r.name}</span></div>
                 <p className="mt-0.5 text-[10px]">{t("invite.role."+r.role)} · {t("invite.status."+status)}</p>
-                <button type="button" className="mt-1 flex items-center gap-1 text-[10px] underline" onClick={()=>void copy(buildInviteUrl(window.location.origin,room,r.role,r.id))}><Copy className="h-3 w-3"/>{t("share.copyLink")}</button>
+                <button type="button" className="mt-1 flex items-center gap-1 text-[10px] underline" onClick={()=>{if(secureEnabled){const url=secureLinks.current.get(r.id);if(url)void copy(url);else setMessage(t("invite.storageFailed"));}else void copy(buildInviteUrl(window.location.origin,room,r.role,r.id));}}><Copy className="h-3 w-3"/>{t("share.copyLink")}</button>
               </li>})}
               {untracked.map(p=><li key={p.clientId} className="rounded-lg border border-emerald-500/40 p-1.5 text-xs text-emerald-700 dark:text-emerald-300"><span className="break-words">{p.name||t("invite.untracked")}</span><p className="text-[10px]">{t("invite.status.online")} · {t("invite.untracked")}</p></li>)}
             </ul>
