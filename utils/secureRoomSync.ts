@@ -10,9 +10,8 @@ const denied=(error:unknown)=>typeof error==="object"&&error!==null&&"code" in e
  * Pending writes for the same object collapse, so text input does not swamp RPCs.
  */
 export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Options){
- const known=new Map<string,number>();
  const applied=new Map<string,number>();
- const pending=new Map<string,Mutation>();
+ const pending=new Map<string,Mutation & {base:number}>();
  let closed=false, ready=false, role:RoomSnapshot["role"]="viewer";
  let tail=Promise.resolve(), timer:ReturnType<typeof setTimeout>|undefined;
  let poll:ReturnType<typeof setInterval>|undefined;
@@ -31,7 +30,6 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Op
   role=snapshot.role;onRole?.(role);
   if(role==="viewer")pending.clear();
   for(const object of snapshot.objects){
-   known.set(object.id,object.revision);
    if((applied.get(object.id)??0)>=object.revision)continue;
    // Do not overwrite the presently edited object with an older snapshot.
    if(pending.has(object.id))continue;
@@ -48,11 +46,15 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Op
   for(const object of batch){
    if(closed)return;
    try{
-    const revision=await api.writeObject(room,{...object,base:known.get(object.id)??0});
-    known.set(object.id,revision);applied.set(object.id,revision);
+    const revision=await api.writeObject(room,object);
+    applied.set(object.id,revision);
+    const newer=pending.get(object.id);
+    if(newer?.base===object.base)pending.set(object.id,{...newer,base:revision});
    }catch(error){
     if(denied(error))throw error;
     onError(error);
+    applied.delete(object.id);
+    pending.delete(object.id);
     // Pull the authoritative state, never blindly retry a rejected edit.
     await refresh();
    }
@@ -67,7 +69,7 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Op
   refresh:()=>enqueue(refresh),
   change(object:Mutation){
    if(closed || (ready&&role==="viewer"))return;
-   pending.set(object.id,object);
+   pending.set(object.id,{...object,base:pending.get(object.id)?.base??applied.get(object.id)??0});
    clearTimeout(timer);timer=setTimeout(()=>{void enqueue(flush);},180);
   },
   flush:()=>enqueue(flush),
