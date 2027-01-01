@@ -1130,7 +1130,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       const rect=board.getBoundingClientRect(),mid=touchMidpoint(e.touches);
       if(!rect.width||!rect.height)return;
       e.preventDefault();e.stopPropagation();
-      pinchingRef.current=true;panDragRef.current=null;clearShapePreview();
+      pinchingRef.current=true;board.dataset.myboardPinching="true";panDragRef.current=null;clearShapePreview();
       wasDrawing=drawCanvas.isDrawingMode;
       // Discard an unfinished freehand preview, without adding an object or undo entry.
       drawCanvas.isDrawingMode=false;
@@ -1150,16 +1150,18 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       viewport.scrollLeft+=rect.left+pinch.anchorX*rect.width-middle.x;
       viewport.scrollTop+=rect.top+pinch.anchorY*rect.height-middle.y;
     };
+    const stopPinchPointerMove=(e:PointerEvent)=>{if(pinchingRef.current&&e.pointerType==="touch"){e.preventDefault();e.stopPropagation();}};
     const endPinch=(e:TouchEvent)=>{
       if(!pinchingRef.current)return;
       e.preventDefault();
       if(e.touches.length){e.stopPropagation();return;}
       // Permit Fabric to clean up its original touch sequence, but keep drawing off until the event completes.
       pinch=null;panDragRef.current=null;
-      queueMicrotask(()=>{pinchingRef.current=false;drawCanvas.isDrawingMode=wasDrawing&&canEdit&&!isImageDeleteModeRef.current&&(activeToolRef.current==="pencil"||activeToolRef.current==="eraser");});
+      queueMicrotask(()=>{pinchingRef.current=false;if(boardContainerRef.current)delete boardContainerRef.current.dataset.myboardPinching;drawCanvas.isDrawingMode=wasDrawing&&canEdit&&!isImageDeleteModeRef.current&&(activeToolRef.current==="pencil"||activeToolRef.current==="eraser");});
     };
     section?.addEventListener("touchstart",beginPinch,{capture:true,passive:false});
     document.addEventListener("touchmove",movePinch,{capture:true,passive:false});
+    document.addEventListener("pointermove",stopPinchPointerMove,{capture:true,passive:false});
     document.addEventListener("touchend",endPinch,{capture:true,passive:false});
     document.addEventListener("touchcancel",endPinch,{capture:true,passive:false});
     drawCanvas.upperCanvasEl.addEventListener("pointercancel",clearShapePreview);
@@ -1387,6 +1389,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       window.removeEventListener("blur",clearShapePreview);
       section?.removeEventListener("touchstart",beginPinch,true);
       document.removeEventListener("touchmove",movePinch,true);
+      document.removeEventListener("pointermove",stopPinchPointerMove,true);
+      if(boardContainerRef.current)delete boardContainerRef.current.dataset.myboardPinching;
       document.removeEventListener("touchend",endPinch,true);
       document.removeEventListener("touchcancel",endPinch,true);
       pinchingRef.current=false;
