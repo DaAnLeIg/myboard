@@ -18,9 +18,14 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
   const [open,setOpen]=useState(false);
   const [composer,setComposer]=useState<{href:string;label:string;email?:string}|null>(null);
   const [preparing,setPreparing]=useState(false);
+  const [blocked,setBlocked]=useState<Channel|null>(null);
   const sending=useRef(false);
   const [message,setMessage]=useState("");
   const [manualLink,setManualLink]=useState("");
+  const feedback=useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    if(open&&(blocked||message||manualLink))feedback.current?.scrollIntoView?.({block:"nearest"});
+  },[blocked,message,manualLink,open]);
   const [name,setName]=useState("");
   const [records,setRecords]=useState<Invitation[]>([]);
   const [copySetting,setCopySetting]=useState<boolean|null>(null);
@@ -69,7 +74,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
         const record:Invitation={id:created.inviteId,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
         try{writeInvitations(room,[...prior,record],localStorage);}catch{/* Local labels are optional; authorization stays on server. */}
         const url=buildSecureInviteUrl(window.location.origin,room,created.token);
-        secureLinks.current.set(record.id,url);setRecords(old=>[...old,record]);setName("");return url;
+        secureLinks.current.set(record.id,url);setRecords(old=>[...old.filter(r=>r.id!==record.id),record]);setName("");return url;
       }catch(e){setMessage(t(typeof e==="object"&&e!==null&&"code" in e&&e.code==="22023"?"invite.capacity":"invite.storageFailed"));return null;}
     }
     const id=crypto.randomUUID(),record:Invitation={id,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
@@ -95,21 +100,28 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
   };
   const copy=async(url:string)=>{
     try{await navigator.clipboard.writeText(url);setMessage(t("invite.copied"));return true;}
-    catch{setComposer(null);setManualLink(url);setMessage(t("invite.copyManual"));return false;}
+    catch{setManualLink(url);setMessage(t("invite.copyManual"));return false;}
   };
-  const send=async(channel:Channel|"copy")=>{
+  const send=async(channel:Channel|"copy",manual=false)=>{
     if(sending.current||role!=="owner")return;
-    sending.current=true;setPreparing(true);setMessage("");setManualLink("");setComposer(null);
+    setBlocked(null);sending.current=true;setPreparing(true);setMessage("");setManualLink("");setComposer(null);
     const native=secureEnabled&&navigator.userAgent.includes("MyBoardAndroid/")&&location.origin==="https://myboard-fawn.vercel.app";
     const mobile=/Android|iPhone|iPad/i.test(navigator.userAgent);
     const mailApp=channel==="email"&&mobile;
     const chat=channel==="facebook"||channel==="instagram";
     // Reserve the browsing context synchronously, before waiting for the room RPC.
     let tab:Window|null=null;
-    if(secureEnabled&&!native&&!mailApp&&channel!=="copy"){
-      try{tab=window.open("about:blank","_blank");if(tab){tab.opener=null;tab.document.title="MyBoard";tab.document.body.textContent=t("invite.preparing");}}catch{tab=null;}
-    }
     try{
+      if(!manual&&!native&&!mailApp&&channel!=="copy"){
+        try{tab=window.open("about:blank","_blank");}catch{/* Blocked by browser. */}
+        if(!tab||tab.closed){
+          setBlocked(channel);
+          setMessage(t("invite.blocked"));
+          return; // No invitation or room slot until the owner explicitly proceeds.
+        }
+        tab.opener=null;
+        try{tab.document.title="MyBoard";if(tab.document.body)tab.document.body.textContent=t("invite.preparing");}catch{/* A loading label is optional. */}
+      }
       const pending=invite();
       let copied:Promise<boolean>|null=null;
       if(chat&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
@@ -133,13 +145,16 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
       setComposer({href,label,...(channel==="email"?{email:mailApp?gmail:email}:{})});
       setManualLink(url);
       if(native){window.location.assign("myboard-share://invite?"+new URLSearchParams({channel,link:url}));setMessage(t("invite.confirmSend"));return;}
-      if(chat){
-        const ok=copied?await copied:await navigator.clipboard?.writeText(url).then(()=>true,()=>false)??false;
-        setMessage((ok?t("invite.copied"):t("invite.copyManual"))+" "+t("invite.pasteInbox"));
-      }else setMessage(t("invite.confirmSend"));
+      setMessage(t(chat?"invite.pasteInbox":"invite.confirmSend"));
       if(mailApp){window.location.assign(email);return;}
-      if(tab&&!tab.closed){tab.location.replace(href);return;}
-      if(!secureEnabled)window.open(href,"_blank","noopener,noreferrer");
+      // Never wait on a clipboard permission prompt before navigating.
+      if(tab&&!tab.closed)tab.location.replace(href);
+      else if(!chat)setMessage(t("invite.openManually"));
+      if(chat){
+        const attempt=copied??navigator.clipboard?.writeText(url).then(()=>true,()=>false);
+        const ok=attempt&&await Promise.race([attempt,new Promise<boolean>(resolve=>setTimeout(()=>resolve(false),900))]);
+        setMessage(t(ok?"invite.copied":"invite.copyManual")+" "+t("invite.pasteInbox"));
+      }
     }catch{try{tab?.close();}catch{}setMessage(t("invite.openManually"));}
     finally{sending.current=false;setPreparing(false);}
   };
@@ -156,19 +171,31 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
                 </div>}
                 <button type="button" className="mt-1 flex items-center gap-1 text-[10px] underline" onClick={()=>{if(secureEnabled){const url=secureLinks.current.get(r.id);if(url)void copy(url);else setMessage(t("invite.storageFailed"));}else void copy(buildInviteUrl(window.location.origin,room,r.role,r.id));}}><Copy className="h-3 w-3"/>{t("share.copyLink")}</button>
               </li>};
-  return <Popover open={open} onOpenChange={v=>{setOpen(v);if(!v){setMessage("");setManualLink("");setComposer(null);}}}>
+  return <Popover open={open} onOpenChange={v=>{setOpen(v);if(!v){setBlocked(null);setMessage("");setManualLink("");setComposer(null);}}}>
     <PopoverTrigger asChild>{children}</PopoverTrigger>
     <PopoverContent align={isUiRtl?"start":"end"} side="bottom" collisionPadding={8} className={cn("z-[150] w-[min(540px,calc(100vw-16px))] max-h-[72dvh] overflow-auto rounded-xl p-2.5 sm:p-3",dark&&"border-zinc-600 bg-zinc-900 text-zinc-100",ivory&&"border-stone-300 bg-[#f5f1e6] text-stone-900")}>
       <div className="mb-2 text-xs opacity-75">{t("invite.role."+role)} · {t((role==="owner"&&copySetting===true||role!=="owner"&&canSaveCopy)?"workroom.copyAllowed":"invite.ownerSave")}</div>
       {role==="owner"?<>
         {secureEnabled&&<label className="mb-2 flex items-center gap-2 rounded border border-current/20 p-2 text-xs"><input type="checkbox" checked={copySetting===true} disabled={copyBusy||copySetting===null} onChange={()=>void toggleCopy()}/>{t("workroom.allowCopy")}</label>}
+        <div ref={feedback} aria-live="polite" className="mb-2 empty:hidden rounded border border-current/20 p-2">
+        {preparing&&<p className="text-xs">{t("invite.preparing")}</p>}
+        {blocked&&<button type="button" className="rounded bg-blue-600 px-3 py-2 text-xs text-white" onClick={()=>void send(blocked,true)}>{t("invite.prepareLink")} · {blocked==="email"?t("invite.email"):CHANNELS.find(c=>c[0]===blocked)?.[1]}</button>}
+        {message&&<p role="status" className="mt-2 text-xs">{message}</p>}
+        {manualLink&&<div className="mt-2 space-y-2">
+          <input readOnly value={manualLink} onFocus={e=>e.target.select()} className="w-full rounded border border-current/20 bg-transparent p-1 text-xs" aria-label={t("share.inviteLabel")}/>
+          <div className="flex flex-wrap gap-3 text-xs">
+            <button type="button" className="underline" onClick={()=>void copy(manualLink)}>{t("share.copyLink")}</button>
+            {composer&&<a data-testid="invite-compose" href={composer.href} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md bg-blue-600 px-3 py-2 font-semibold text-white">{composer.label} ↗</a>}
+            {composer?.email&&<a href={composer.email} target="_blank" rel="noopener noreferrer" className="underline">{composer.label==="Gmail"?t("invite.email"):"Gmail"} ↗</a>}
+          </div></div>}
+        </div>
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
           <section className="min-w-0" aria-label={t("invite.title")}>
             <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold"><UserPlus className="h-4 w-4 shrink-0"/>{t("invite.title")}</h3>
             <label className="mb-2 block text-xs">{t("invite.name")}<input value={name} onChange={e=>setName(e.target.value)} maxLength={80} placeholder={t("invite.nameHint")} className="mt-1 w-full rounded-md border border-current/20 bg-transparent px-2 py-1.5 text-xs"/></label>
             <fieldset className="mb-2 rounded-lg border border-current/15 p-1.5">
               <legend className="px-1 text-xs">{t("invite.access")}</legend>
-              <div className="flex flex-col gap-1.5 text-xs">{(["editor","viewer"] as const).map(r=><label key={r} className="flex items-center gap-1.5"><input type="radio" name="invite-access" checked={access===r} onChange={()=>{setAccess(r);setComposer(null);setManualLink("");setMessage("");}}/>{t("invite.role."+r)}</label>)}</div>
+              <div className="flex flex-col gap-1.5 text-xs">{(["editor","viewer"] as const).map(r=><label key={r} className="flex items-center gap-1.5"><input type="radio" name="invite-access" checked={access===r} onChange={()=>{setAccess(r);setBlocked(null);setComposer(null);setManualLink("");setMessage("");}}/>{t("invite.role."+r)}</label>)}</div>
             </fieldset>
             <div className="flex flex-col gap-0.5">
               {CHANNELS.map(([key,label,Icon])=><button type="button" key={key} disabled={preparing} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10" onClick={()=>void send(key)}><Icon className="h-4 w-4 shrink-0"/><span className="break-words min-w-0">{key==="email"?t("invite.email"):label}</span></button>)}
@@ -189,14 +216,6 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
             {!!drafts.length&&<details className="mt-2 text-xs"><summary className="cursor-pointer">{t("invite.drafts")} ({drafts.length})</summary><ul className="mt-1 space-y-1">{drafts.map(renderRecord)}</ul></details>}
           </section>
         </div>
-        {message&&<p role="status" className="mt-2 text-xs">{message}</p>}
-        {manualLink&&<div className="mt-2 space-y-2">
-          <input readOnly value={manualLink} onFocus={e=>e.target.select()} className="w-full rounded border border-current/20 bg-transparent p-1 text-xs" aria-label={t("share.inviteLabel")}/>
-          <div className="flex flex-wrap gap-3 text-xs">
-            <button type="button" className="underline" onClick={()=>void copy(manualLink)}>{t("share.copyLink")}</button>
-            {composer&&<a data-testid="invite-compose" href={composer.href} target="_blank" rel="noopener noreferrer" className="underline">{composer.label} ↗</a>}
-            {composer?.email&&<a href={composer.email} target="_blank" rel="noopener noreferrer" className="underline">{composer.label==="Gmail"?t("invite.email"):"Gmail"} ↗</a>}
-          </div></div>}
         <p className="mt-2 text-[11px] opacity-70">{t("invite.trackingHint")}</p>
         <p className="mt-1 text-[11px] opacity-70">{t("invite.liveHint")}</p>
       </>:<p className="text-xs">{t(canSaveCopy?"workroom.copyAllowed":"invite.guestHint")}</p>}

@@ -1,5 +1,10 @@
 export const LOCALIZED_COMMANDS = {
   "ru": {
+    "invite.blocked": "Браузер заблокировал окно. Ссылка ещё не создана. Разреши всплывающие окна или подготовь ссылку и нажми кнопку сервиса.",
+    "invite.prepareLink": "Подготовить ссылку",
+    "file.saveFolder": "Сохранить в папку {provider}…",
+    "file.folderHint": "В окне сохранения выбери синхронизированную папку {provider}. Если её нет, скачай файл и загрузи через сайт сервиса.",
+    "file.folderWritten": "Файл «{name}» записан в выбранную папку. Синхронизацию проверь в приложении облака.",
     "appShare.title": "Поделиться MyBoard",
     "appShare.body": "Расскажи друзьям о приложении или поделись им в соцсетях. Эта ссылка не открывает твой документ.",
     "appShare.message": "Познакомься с MyBoard — бесплатной цифровой доской для учёбы, творчества и совместной работы.",
@@ -126,6 +131,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Дата не указана"
   },
   "en": {
+    "invite.blocked": "Popup blocked. No link was created. Allow popups or prepare a link and click the service button.",
+    "invite.prepareLink": "Prepare link",
+    "file.saveFolder": "Save to {provider} folder…",
+    "file.folderHint": "Choose your synced {provider} folder. If unavailable, download the file and upload it on the provider’s website.",
+    "file.folderWritten": "Saved “{name}” to the selected folder. Check sync in the cloud app.",
     "appShare.title": "Share MyBoard",
     "appShare.body": "Recommend the app to a friend or share it on social media. This link does not open your document.",
     "appShare.message": "Discover MyBoard — a free digital whiteboard for learning, creativity and collaboration.",
@@ -252,6 +262,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Date not specified"
   },
   "he": {
+    "invite.blocked": "החלון נחסם. לא נוצר קישור. אפשר חלונות קופצים או הכן קישור ולחץ על כפתור השירות.",
+    "invite.prepareLink": "הכן קישור",
+    "file.saveFolder": "שמירה בתיקיית {provider}…",
+    "file.folderHint": "בחר בתיקייה המסונכרנת של {provider}. אם אינה זמינה, הורד את הקובץ והעלה אותו באתר השירות.",
+    "file.folderWritten": "הקובץ {name} נשמר בתיקייה שנבחרה. בדוק סנכרון ביישום הענן.",
     "appShare.title": "שיתוף MyBoard",
     "appShare.body": "המלץ על היישום לחבר או שתף ברשתות החברתיות. הקישור אינו פותח את המסמך שלך.",
     "appShare.message": "הכירו את MyBoard — לוח דיגיטלי חינמי ללמידה, יצירה ושיתוף פעולה.",
@@ -378,6 +393,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "לא צוין תאריך"
   },
   "ar": {
+    "invite.blocked": "حظر المتصفح النافذة ولم يتم إنشاء رابط. اسمح بالنوافذ المنبثقة أو جهّز الرابط واضغط على زر الخدمة.",
+    "invite.prepareLink": "تجهيز الرابط",
+    "file.saveFolder": "حفظ في مجلد {provider}…",
+    "file.folderHint": "اختر مجلد {provider} المتزامن. إذا لم يكن متاحًا، نزّل الملف وارفعه عبر موقع الخدمة.",
+    "file.folderWritten": "تم حفظ {name} في المجلد المحدد. تحقق من المزامنة في تطبيق التخزين.",
     "appShare.title": "مشاركة MyBoard",
     "appShare.body": "عرّف صديقًا بالتطبيق أو شاركه على وسائل التواصل. لا يفتح هذا الرابط مستندك.",
     "appShare.message": "تعرّف على MyBoard — لوحة رقمية مجانية للتعلم والإبداع والتعاون.",
@@ -504,6 +524,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "لم يُحدد التاريخ"
   },
   "cs": {
+    "invite.blocked": "Okno bylo zablokováno. Odkaz nevznikl. Povolte okna nebo připravte odkaz a klikněte na službu.",
+    "invite.prepareLink": "Připravit odkaz",
+    "file.saveFolder": "Uložit do složky {provider}…",
+    "file.folderHint": "Vyberte synchronizovanou složku {provider}. Pokud chybí, soubor stáhněte a nahrajte na web služby.",
+    "file.folderWritten": "Soubor {name} uložen do vybrané složky. Zkontrolujte synchronizaci v aplikaci.",
     "appShare.title": "Sdílet MyBoard",
     "appShare.body": "Doporuč aplikaci příteli nebo ji sdílej na sociálních sítích. Odkaz neotevře tvůj dokument.",
     "appShare.message": "Seznam se s MyBoard — bezplatnou digitální tabulí pro učení, tvorbu a spolupráci.",
@@ -630,6 +655,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Datum neuvedeno"
   },
   "es-AR": {
+    "invite.blocked": "Ventana bloqueada. No se creó el enlace. Permití ventanas emergentes o prepará el enlace y pulsá el servicio.",
+    "invite.prepareLink": "Preparar enlace",
+    "file.saveFolder": "Guardar en la carpeta de {provider}…",
+    "file.folderHint": "Elegí la carpeta sincronizada de {provider}. Si no está, descargá el archivo y subilo desde el sitio del servicio.",
+    "file.folderWritten": "Se guardó {name} en la carpeta elegida. Verificá la sincronización en la app.",
     "appShare.title": "Compartir MyBoard",
     "appShare.body": "Recomendá la aplicación a un amigo o compartila en redes. Este enlace no abre tu documento.",
     "appShare.message": "Conocé MyBoard: una pizarra digital gratuita para aprender, crear y colaborar.",
@@ -756,6 +786,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Fecha no indicada"
   },
   "zh": {
+    "invite.blocked": "弹窗被拦截，尚未创建链接。请允许弹窗，或生成链接后点击服务按钮。",
+    "invite.prepareLink": "生成链接",
+    "file.saveFolder": "保存到 {provider} 文件夹…",
+    "file.folderHint": "请选择 {provider} 同步文件夹。如不可用，请下载文件并通过服务网站上传。",
+    "file.folderWritten": "已将 {name} 保存到所选文件夹。请在云端应用中查看同步状态。",
     "appShare.title": "分享 MyBoard",
     "appShare.body": "向朋友推荐应用或分享到社交媒体。此链接不会打开你的文档。",
     "appShare.message": "了解 MyBoard——用于学习、创作和协作的免费数字白板。",
@@ -861,6 +896,11 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "未指定日期"
   },
   "ja": {
+    "invite.blocked": "ポップアップがブロックされ、リンクは未作成です。許可するか、リンクを作成してサービスのボタンを押してください。",
+    "invite.prepareLink": "リンクを作成",
+    "file.saveFolder": "{provider} フォルダーに保存…",
+    "file.folderHint": "{provider} の同期フォルダーを選択してください。ない場合はダウンロードしてサービスのサイトからアップロードしてください。",
+    "file.folderWritten": "{name} を選択したフォルダーに保存しました。同期はクラウドアプリで確認してください。",
     "appShare.title": "MyBoard を共有",
     "appShare.body": "友人にアプリを紹介したりSNSで共有したりできます。このリンクは文書を開きません。",
     "appShare.message": "MyBoard を使ってみよう。学習、創作、共同作業のための無料デジタルホワイトボードです。",
