@@ -83,8 +83,10 @@ const DEFAULT_PENCIL_WIDTH = 3 as const;
 const DEFAULT_TEXT_SIZE: TextSizeOption = 14;
 const FORCE_EDIT_KEY = "mbForceEdit";
 const DOCUMENT_BOTTOM_PADDING = 24;
-const MOBILE_VISIBLE_LOGICAL_WIDTH = 320;
-const A4_LOGICAL_WIDTH = MOBILE_VISIBLE_LOGICAL_WIDTH * 3;
+const MOBILE_VISIBLE_LOGICAL_WIDTH = 640;
+const A4_LOGICAL_WIDTH = 960;
+const MIN_BOARD_ZOOM = 0.5;
+const MAX_BOARD_ZOOM = 3;
 const DOCUMENT_RIGHT_PADDING = 32;
 const SAVE_DEBOUNCE_MS = 800;
 const OFFLINE_AUTOSAVE_MS = 30_000;
@@ -149,6 +151,9 @@ type EditableTextObject = fabric.IText | fabric.Textbox;
 export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: CanvasProps) {
   const isOwner=roomRole==="owner",canEdit=roomRole!=="viewer";
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
+  const boardSectionRef = useRef<HTMLElement | null>(null);
+  const displayZoomRef = useRef(1);
+  const pinchingRef = useRef(false);
   const documentViewportRef = useRef<HTMLDivElement | null>(null);
   const panDragRef = useRef<{ id:number; x:number; y:number; left:number; top:number } | null>(null);
   const textWrapWidthsRef = useRef(new WeakMap<fabric.Textbox,number>());
@@ -247,7 +252,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   const localSnapshotId = `draft:${collabRoomId}`;
 
   useEffect(() => {
-    const check = () => setIsMobileViewport(window.matchMedia("(max-width: 639px)").matches);
+    const check = () => setIsMobileViewport(window.matchMedia("(max-width: 639px), (hover: none) and (pointer: coarse)").matches);
     check();
     window.addEventListener("resize", check);
     return () => window.removeEventListener("resize", check);
@@ -994,14 +999,15 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     };
 
     const recalcDocumentHeight = () => {
-      const mobile = window.matchMedia("(max-width: 639px)").matches;
+      const mobile = window.matchMedia("(max-width: 639px), (hover: none) and (pointer: coarse)").matches;
       const visibleWidth = mobile ? Math.max(1,window.innerWidth-24) : Math.min(653,Math.max(1,Math.floor(window.innerWidth*0.6133)));
       const previousWidth = logicalBoardWidthRef.current || (mobile ? MOBILE_VISIBLE_LOGICAL_WIDTH : Math.max(320,visibleWidth));
       const requiredRight = Math.ceil(getRightmostContentEdge()+DOCUMENT_RIGHT_PADDING);
       // Never crop existing wide imported documents; only bound new automatic expansion.
-      const width = Math.max(previousWidth,Math.min(A4_LOGICAL_WIDTH,requiredRight));
+      const width = Math.max(previousWidth,mobile ? MOBILE_VISIBLE_LOGICAL_WIDTH : 0,Math.min(A4_LOGICAL_WIDTH,requiredRight));
       logicalBoardWidthRef.current = width;
-      const displayWidth = mobile ? Math.ceil(width*visibleWidth/MOBILE_VISIBLE_LOGICAL_WIDTH) : visibleWidth;
+      const baseDisplayWidth = mobile ? width*visibleWidth/MOBILE_VISIBLE_LOGICAL_WIDTH : visibleWidth;
+      const displayWidth = Math.max(1,Math.ceil(baseDisplayWidth*displayZoomRef.current));
       setCanvasDisplayWidth(prev=>prev===displayWidth?prev:displayWidth);
       const minHeight = getMinDocumentHeightForWidth(width);
       const contentBottom = getLowestContentBottom();
@@ -1019,6 +1025,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         canvas.requestRenderAll();
       }
       setCanvasHeight((prev) => (prev === displayHeight ? prev : displayHeight));
+      // Keep the gesture anchor exact before React commits its matching styles.
+      if(pinchingRef.current && boardContainerRef.current){
+        boardContainerRef.current.style.width=`${displayWidth}px`;
+        boardContainerRef.current.style.height=`${displayHeight}px`;
+      }
     };
 
     const scheduleRecalc = () => {
@@ -1106,6 +1117,51 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       path.setAttribute("stroke-width",String(pencilWidthRef.current));
     };
     window.addEventListener("blur",clearShapePreview);
+    const section=boardSectionRef.current;
+    let pinch:{distance:number;zoom:number;anchorX:number;anchorY:number}|null=null;
+    let wasDrawing=false;
+    const touchMidpoint=(touches:TouchList)=>({x:(touches[0].clientX+touches[1].clientX)/2,y:(touches[0].clientY+touches[1].clientY)/2});
+    const touchDistance=(touches:TouchList)=>Math.hypot(touches[0].clientX-touches[1].clientX,touches[0].clientY-touches[1].clientY);
+    const beginPinch=(e:TouchEvent)=>{
+      const target=e.target;
+      if(!(target instanceof Element)||!target.closest("[data-myboard-viewport],[data-testid=document-pan-surface]"))return;
+      if(e.touches.length<2||pinchingRef.current)return;
+      const board=boardContainerRef.current;if(!board)return;
+      const rect=board.getBoundingClientRect(),mid=touchMidpoint(e.touches);
+      if(!rect.width||!rect.height)return;
+      e.preventDefault();e.stopPropagation();
+      pinchingRef.current=true;panDragRef.current=null;clearShapePreview();
+      wasDrawing=drawCanvas.isDrawingMode;
+      // Discard an unfinished freehand preview, without adding an object or undo entry.
+      drawCanvas.isDrawingMode=false;
+      (drawCanvas as unknown as {_isCurrentlyDrawing:boolean})._isCurrentlyDrawing=false;
+      drawCanvas.clearContext(drawCanvas.contextTop);
+      pinch={distance:Math.max(1,touchDistance(e.touches)),zoom:displayZoomRef.current,anchorX:(mid.x-rect.left)/rect.width,anchorY:(mid.y-rect.top)/rect.height};
+    };
+    const movePinch=(e:TouchEvent)=>{
+      if(!pinchingRef.current)return;
+      e.preventDefault();e.stopPropagation();
+      if(e.touches.length!==2||!pinch)return;
+      const board=boardContainerRef.current,viewport=documentViewportRef.current;if(!board||!viewport)return;
+      const middle=touchMidpoint(e.touches);
+      displayZoomRef.current=Math.max(MIN_BOARD_ZOOM,Math.min(MAX_BOARD_ZOOM,pinch.zoom*touchDistance(e.touches)/pinch.distance));
+      recalcDocumentHeight();
+      const rect=board.getBoundingClientRect();
+      viewport.scrollLeft+=rect.left+pinch.anchorX*rect.width-middle.x;
+      viewport.scrollTop+=rect.top+pinch.anchorY*rect.height-middle.y;
+    };
+    const endPinch=(e:TouchEvent)=>{
+      if(!pinchingRef.current)return;
+      e.preventDefault();
+      if(e.touches.length){e.stopPropagation();return;}
+      // Permit Fabric to clean up its original touch sequence, but keep drawing off until the event completes.
+      pinch=null;panDragRef.current=null;
+      queueMicrotask(()=>{pinchingRef.current=false;drawCanvas.isDrawingMode=wasDrawing&&canEdit&&!isImageDeleteModeRef.current&&(activeToolRef.current==="pencil"||activeToolRef.current==="eraser");});
+    };
+    section?.addEventListener("touchstart",beginPinch,{capture:true,passive:false});
+    document.addEventListener("touchmove",movePinch,{capture:true,passive:false});
+    document.addEventListener("touchend",endPinch,{capture:true,passive:false});
+    document.addEventListener("touchcancel",endPinch,{capture:true,passive:false});
     drawCanvas.upperCanvasEl.addEventListener("pointercancel",clearShapePreview);
     drawCanvas.on("mouse:down", (event) => {
       const tool = activeToolRef.current;
@@ -1134,7 +1190,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     });
 
     const handleTextPointer = (event: fabric.TPointerEventInfo) => {
-      if (!canEdit || isImageDeleteModeRef.current) {
+      if (!canEdit || isImageDeleteModeRef.current || pinchingRef.current) {
         return;
       }
       if (activeToolRef.current === "text") {
@@ -1217,8 +1273,14 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       queueSaveDocument();
     };
 
-    drawCanvas.on("mouse:down", handleTextPointer);
-    textCanvas.on("mouse:down", handleTextPointer);
+    // Touch text placement is committed on release, not first contact: a pinch must not create a textbox.
+    const isTouchInput=(e:fabric.TPointerEventInfo["e"])=>("touches" in e)||("pointerType" in e&&e.pointerType==="touch");
+    const textDown=(event:fabric.TPointerEventInfo)=>{if(!isTouchInput(event.e)||activeToolRef.current!=="text")handleTextPointer(event);};
+    const textUp=(event:fabric.TPointerEventInfo)=>{if(isTouchInput(event.e)&&activeToolRef.current==="text"&&!pinchingRef.current)handleTextPointer(event);};
+    drawCanvas.on("mouse:down",textDown);
+    textCanvas.on("mouse:down",textDown);
+    drawCanvas.on("mouse:up",textUp);
+    textCanvas.on("mouse:up",textUp);
     const onTextTransform = (event: { target?: fabric.Object | null }) => {
       clampTextObjectToDocumentBounds((event.target as fabric.Object | null) ?? null);
       textCanvas.requestRenderAll();
@@ -1259,8 +1321,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       queueSaveDocument();
     });
 
-    imgCanvas.on("mouse:down", (event) => {
-      if (!isImageDeleteModeRef.current) {
+    const deleteImageOnTap=(event:fabric.TPointerEventInfo)=>{
+      if (!isImageDeleteModeRef.current || pinchingRef.current) {
         return;
       }
       const target = event.target ?? imgCanvas.getActiveObject();
@@ -1275,7 +1337,9 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       imgCanvas.renderAll();
       scheduleRecalc();
       queueSaveDocument();
-    });
+    };
+    imgCanvas.on("mouse:down",event=>{if(!isTouchInput(event.e))deleteImageOnTap(event);});
+    imgCanvas.on("mouse:up",event=>{if(isTouchInput(event.e))deleteImageOnTap(event);});
 
     [imgCanvas, textCanvas, drawCanvas].forEach((canvas) => {
       canvas.on("object:added", (evt) => {
@@ -1321,6 +1385,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       }
       window.removeEventListener("resize", scheduleRecalc);
       window.removeEventListener("blur",clearShapePreview);
+      section?.removeEventListener("touchstart",beginPinch,true);
+      document.removeEventListener("touchmove",movePinch,true);
+      document.removeEventListener("touchend",endPinch,true);
+      document.removeEventListener("touchcancel",endPinch,true);
+      pinchingRef.current=false;
       drawCanvas.upperCanvasEl.removeEventListener("pointercancel",clearShapePreview);
       recalcDocumentHeightRef.current = null;
       requestSaveRef.current = null;
@@ -1758,6 +1827,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
 
   return (
     <section
+      ref={boardSectionRef}
       className={cn(
         "fixed inset-0 h-full w-full max-w-full overflow-hidden",
         appearance.comfort ? "bg-[#eae5d6]" : appearance.inverted ? "bg-zinc-950" : "bg-gray-50",
@@ -1892,7 +1962,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
                   ? "border-zinc-700 bg-zinc-950"
                   : "border-gray-200 bg-white",
             )}
-            style={{ height: `${canvasHeight}px`, width: canvasDisplayWidth ?? undefined, flexShrink: 0 }}
+            style={{ height: `${canvasHeight}px`, width: canvasDisplayWidth ?? undefined, flexShrink: 0, touchAction: canEdit ? "none" : "pan-x pan-y" }}
           >
             <canvas ref={imgCanvasElementRef} className="absolute inset-0 z-[1]" />
             <canvas
@@ -1941,7 +2011,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         className="absolute inset-x-0 bottom-0 z-[50] touch-none cursor-grab active:cursor-grabbing"
         style={{top:topChromePx}}
         onPointerDown={e=>{
-          if(!e.isPrimary||e.button!==0)return;
+          if(pinchingRef.current||!e.isPrimary||e.button!==0)return;
           const viewport=documentViewportRef.current;if(!viewport)return;
           e.preventDefault();
           panDragRef.current={id:e.pointerId,x:e.clientX,y:e.clientY,left:viewport.scrollLeft,top:viewport.scrollTop};
@@ -1949,7 +2019,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         }}
         onPointerMove={e=>{
           const d=panDragRef.current,viewport=documentViewportRef.current;
-          if(!d||!viewport||d.id!==e.pointerId)return;
+          if(pinchingRef.current||!d||!viewport||d.id!==e.pointerId)return;
           e.preventDefault();
           viewport.scrollLeft=d.left+d.x-e.clientX;
           viewport.scrollTop=d.top+d.y-e.clientY;
