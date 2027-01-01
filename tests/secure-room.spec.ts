@@ -152,21 +152,17 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     return [r,g,b,a].join(",");
    },{x,y});
    const at=async(page:typeof owner,x:number,y:number)=>{
-    const r=await page.locator("canvas.lower-canvas").first().boundingBox();if(!r)throw Error("Missing board");
-    await page.touchscreen.tap(r.x+x*r.width/640,r.y+y*r.width/640);
+    // Inserting media grows the page by the right margin. Map the current backing store, not its initial width.
+    const pt=await page.locator("canvas.lower-canvas").first().evaluate((el,p)=>{
+      const c=el as HTMLCanvasElement,r=c.getBoundingClientRect();
+      return {x:r.x+p.x*r.width*devicePixelRatio/c.width,y:r.y+p.y*r.height*devicePixelRatio/c.height};
+    },{x,y});
+    await page.touchscreen.tap(pt.x,pt.y);
    };
    await expect.poll(()=>photoPixel(owner,180,200)).toBe("red");
    await owner.getByRole("button",{name:"Eraser",exact:true}).click();
    console.log('Tap eraser');await at(owner,180,200);
    await expect.poll(()=>typeof records.get(photo.id)?.payload?.mbEraseMask).toBe("string");
-   const observed=records.get(photo.id)?.payload;
-   console.log("photo transform",observed?.left,observed?.top,observed?.scaleX,observed?.scaleY,observed?.originX,observed?.originY,observed?.mbEraseMask,meta.width,meta.height);
-   console.log("pixel bounds",await owner.locator("canvas.lower-canvas").first().evaluate(el=>{
-     const c=el as HTMLCanvasElement,ctx=c.getContext("2d")!;
-     const a=ctx.getImageData(0,0,c.width,c.height).data;let minX=c.width,minY=c.height,maxX=0,maxY=0,n=0;
-     for(let y=70;y<375;y++)for(let x=30;x<590;x++){const k=(y*c.width+x)*4;if(a[k]>235&&a[k+1]>235&&a[k+2]>235){n++;minX=Math.min(minX,x);minY=Math.min(minY,y);maxX=Math.max(maxX,x);maxY=Math.max(maxY,y);}}
-     return {w:c.width,h:c.height,rect:c.getBoundingClientRect().toJSON(),minX,minY,maxX,maxY,n};
-   }));
    await expect.poll(()=>photoPixel(owner,180,200)).toBe("paper");
    await expect.poll(()=>photoPixel(viewer,180,200)).toBe("paper");
    expect(await photoPixel(owner,220,200)).toBe("red");
