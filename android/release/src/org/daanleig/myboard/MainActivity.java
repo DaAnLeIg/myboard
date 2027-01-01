@@ -52,6 +52,7 @@ public final class MainActivity extends Activity {
             });
         }
         WebSettings settings=web.getSettings();
+        settings.setUserAgentString(settings.getUserAgentString()+" MyBoardAndroid/1.0");
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
         settings.setAllowFileAccess(false);
@@ -66,6 +67,14 @@ public final class MainActivity extends Activity {
                 if(!req.isForMainFrame())return false;
                 Uri uri=req.getUrl();
                 if(trusted(uri))return false;
+                if("myboard-share".equals(uri.getScheme()) && "invite".equals(uri.getHost())){
+                    if(view.getUrl()!=null && trusted(Uri.parse(view.getUrl())) && uri.isHierarchical()){
+                        String channel=uri.getQueryParameter("channel"), link=uri.getQueryParameter("link");
+                        if(link!=null && link.matches("https://myboard-fawn[.]vercel[.]app/room/[a-f0-9-]{36}#inviteToken=[a-f0-9]{64}"))
+                            composeInvite(channel,link);
+                    }
+                    return true;
+                }
                 if(req.hasGesture() && ("https".equals(uri.getScheme()) || "mailto".equals(uri.getScheme()))) {
                     try {startActivity(new Intent(Intent.ACTION_VIEW,uri));}catch(Exception e){notice("Link unavailable");}
                 }
@@ -92,6 +101,19 @@ public final class MainActivity extends Activity {
         else if(web.restoreState(state)==null)web.loadUrl(ORIGIN+"/");
     }
 
+    private void composeInvite(String channel,String link){
+        Intent send=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,link);
+        String pkg="facebook".equals(channel)?"com.facebook.orca":"whatsapp".equals(channel)?"com.whatsapp":
+            "telegram".equals(channel)?"org.telegram.messenger":"instagram".equals(channel)?"com.instagram.android":null;
+        try{
+            if("email".equals(channel)){
+                startActivity(new Intent(Intent.ACTION_SENDTO,Uri.parse("mailto:?subject=MyBoard&body="+Uri.encode(link))));
+                return;
+            }
+            if(pkg!=null){startActivity(new Intent(send).setPackage(pkg));return;}
+        }catch(android.content.ActivityNotFoundException unavailable){ /* offer the system chooser */ }
+        try{startActivity(Intent.createChooser(send,"MyBoard"));}catch(Exception error){notice("Copy the invitation link from MyBoard");}
+    }
     private void notice(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
     private void closeDownload(){
         if(downloadPort!=null){downloadPort.close();downloadPort=null;}
