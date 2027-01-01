@@ -46,6 +46,30 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    const owner=await client("owner");
    await owner.goto("/");await expect(owner).toHaveURL(new RegExp("room="+room));
    await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   // Mobile document width is 640 logical units and zoom is local CSS only.
+   const dimensions=()=>owner.locator("canvas.lower-canvas").first().evaluate(el=>{
+    const c=el as HTMLCanvasElement;return {logical:c.width,visible:c.getBoundingClientRect().width,rect:c.getBoundingClientRect().toJSON()};
+   });
+   await expect.poll(async()=>{const d=await dimensions();return Math.round(d.logical/(await owner.evaluate(()=>devicePixelRatio)));}).toBe(640);
+   const before=await dimensions();
+   const session=await owner.context().newCDPSession(owner);
+   const x=before.rect.left+before.visible/2,y=before.rect.top+120;
+   const point=(dx:number,id:number)=>({x:x+dx,y,id});
+   await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point(-35,1)]});
+   await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point(-35,1),point(35,2)]});
+   await session.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(-64,1),point(64,2)]});
+   await session.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+   await expect.poll(async()=>Math.round((await dimensions()).visible/before.visible*100)).toBeGreaterThan(160);
+   expect((await dimensions()).logical).toBe(before.logical);
+   // No drawing object may be created by the gesture.
+   await owner.waitForTimeout(400);
+   expect(records.size).toBe(0);
+   await session.send("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point(-64,1),point(64,2)]});
+   await session.send("Input.dispatchTouchEvent",{type:"touchMove",touchPoints:[point(-35,1),point(35,2)]});
+   await session.send("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
+   await expect.poll(async()=>Math.round((await dimensions()).visible/before.visible*100)).toBeGreaterThan(95);
+   await expect.poll(async()=>Math.round((await dimensions()).visible/before.visible*100)).toBeLessThan(105);
+   await session.detach();
    await owner.getByRole("button",{name:"Insert new text",exact:true}).click();
    await expect.poll(()=>owner.evaluate(()=>document.activeElement?.tagName)).toBe("TEXTAREA");
    await owner.keyboard.insertText("Private browser QA");
