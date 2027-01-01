@@ -12,7 +12,7 @@ const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
 const secureApi=createSecureRoomApi(supabase);
 const CHANNELS=[["whatsapp","WhatsApp",MessageCircle],["instagram","Instagram",Camera],["facebook","Facebook",Users],["email","Email",Mail],["telegram","Telegram",Send]] as const;
 type Channel=typeof CHANNELS[number][0];
-export function InviteMenu({children,room,role,presence,dark,ivory}:{children:ReactElement;room:string;role:RoomRole;presence:RoomPresence[];dark:boolean;ivory:boolean}){
+export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,onWorkroomProjects}:{children:ReactElement;room:string;role:RoomRole;presence:RoomPresence[];dark:boolean;ivory:boolean;canSaveCopy?:boolean;onWorkroomProjects?:()=>void}){
   const {t,isUiRtl}=useLocale();
   const [access,setAccess]=useState<GuestRole>("editor");
   const [open,setOpen]=useState(false);
@@ -112,7 +112,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
   return <Popover open={open} onOpenChange={v=>{setOpen(v);if(!v){setMessage("");setManualLink("");}}}>
     <PopoverTrigger asChild>{children}</PopoverTrigger>
     <PopoverContent align={isUiRtl?"start":"end"} side="bottom" collisionPadding={8} className={cn("z-[150] w-[min(540px,calc(100vw-16px))] max-h-[72dvh] overflow-auto rounded-xl p-2.5 sm:p-3",dark&&"border-zinc-600 bg-zinc-900 text-zinc-100",ivory&&"border-stone-300 bg-[#f5f1e6] text-stone-900")}>
-      <div className="mb-2 text-xs opacity-75">{t("invite.role."+role)} · {t("invite.ownerSave")}</div>
+      <div className="mb-2 text-xs opacity-75">{t("invite.role."+role)} · {t((role==="owner"&&copySetting===true||role!=="owner"&&canSaveCopy)?"workroom.copyAllowed":"invite.ownerSave")}</div>
       {role==="owner"?<>
         {secureEnabled&&<label className="mb-2 flex items-center gap-2 rounded border border-current/20 p-2 text-xs"><input type="checkbox" checked={copySetting===true} disabled={copyBusy||copySetting===null} onChange={()=>void toggleCopy()}/>{t("workroom.allowCopy")}</label>}
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
@@ -153,7 +153,8 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
         {manualLink&&<div className="mt-2 space-y-2"><input readOnly value={manualLink} onFocus={e=>e.target.select()} className="w-full rounded border border-current/20 bg-transparent p-1 text-xs" aria-label={t("share.inviteLabel")}/><div className="flex gap-3 text-xs"><a href="https://www.instagram.com/direct/inbox/" target="_blank" rel="noopener noreferrer" className="underline">Instagram</a><a href="https://www.messenger.com/" target="_blank" rel="noopener noreferrer" className="underline">Messenger</a></div></div>}
         <p className="mt-2 text-[11px] opacity-70">{t("invite.trackingHint")}</p>
         <p className="mt-1 text-[11px] opacity-70">{t("invite.liveHint")}</p>
-      </>:<p className="text-xs">{t("invite.guestHint")}</p>}
+      </>:<p className="text-xs">{t(canSaveCopy?"workroom.copyAllowed":"invite.guestHint")}</p>}
+      {onWorkroomProjects&&<button type="button" className="mt-2 w-full rounded border border-current/20 p-2 text-xs font-medium" onClick={()=>{setOpen(false);onWorkroomProjects();}}>{t("workroom.title")}</button>}
     </PopoverContent>
   </Popover>;
 }

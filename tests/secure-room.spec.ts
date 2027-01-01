@@ -8,6 +8,8 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
   const room=randomUUID(),invite=randomUUID(),secret="a".repeat(64),editSecret="b".repeat(64);
   const records=new Map<string,Item>();let revoked=false,joinedViewer=false,joinedEditor=false,legacyCalls=0;
   const contexts:BrowserContext[]=[];
+  let copyAllowed=false,accepted=false;const proposalId=randomUUID();
+  const proposal={format:"myboard",version:1,name:"Guest proposal",snapshot:{canvasWidth:640,canvasHeight:840,savedAt:new Date().toISOString(),imgLayer:{objects:[]},textLayer:{objects:[]},drawLayer:{objects:[{type:"rect",left:15,top:15,width:50,height:30,fill:"red"}]}}};
   async function client(who:Role){
    const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
    contexts.push(ctx);const actor=randomUUID();
@@ -30,6 +32,17 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
      return denial();
     }
     if(who==="outsider"||(who==="viewer"&&!joinedViewer)||(who==="editor"&&(!joinedEditor||revoked)))return denial();
+    if(fn==="mb_workroom"){
+     const action=args.p_action,d=args.p_data??{};
+     if(action==="pulse")return reply({copyAllowed:who==="owner"||copyAllowed,ownerOnline:true,guestCount:joinedViewer?1:0});
+     if(action==="copy_permission")return reply(who==="owner"||copyAllowed);
+     if(action==="copy_setting")return who==="owner"?reply(copyAllowed):denial();
+     if(action==="set_copy"&&who==="owner"){copyAllowed=d.allowed;return reply(copyAllowed);}
+     if(action==="list")return reply(accepted?[]:[{id:proposalId,name:"Guest proposal",createdAt:new Date().toISOString(),mine:who==="viewer"}]);
+     if(action==="view"&&d.id===proposalId&&!accepted)return reply(proposal);
+     if(action==="accept"&&who==="owner"&&d.id===proposalId&&!accepted){for(const item of d.objects)records.set(item.id,{...item,revision:1,deleted:false});accepted=true;return reply(true);}
+     return denial();
+    }
     if(fn==="mb_read_room")return reply({role:who,objects:[...records.values()]});
     if(fn==="mb_make_invite"&&who==="owner")return reply({inviteId:invite,token:secret});
     if(fn==="mb_list_invites"&&who==="owner")return reply([]);
@@ -90,6 +103,28 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    await expect(viewer.getByTestId("read-only-board")).toHaveCount(1);
    await expect(viewer.getByRole("toolbar")).toHaveCount(0);
    await expect.poll(()=>visibleText(viewer)).toBe(true);
+   // Owner grants copy without giving the viewer editing rights.
+   const participants=(p:typeof owner)=>p.getByRole("button",{name:/Users online: /}).filter({visible:true}).first();
+   await participants(owner).click();
+   const grant=owner.getByRole("checkbox",{name:"Allow guests to save and copy"});
+   await expect(grant).toBeEnabled();await grant.check();
+   await expect.poll(()=>copyAllowed).toBe(true);
+   await participants(owner).click();
+   const more=viewer.getByRole("button",{name:"More: share, privacy, save, download"}).filter({visible:true}).first();
+   await more.click();await expect(viewer.getByRole("button",{name:"Save a personal copy"})).toBeVisible({timeout:10000});
+   await more.click();
+   await participants(viewer).click();await viewer.getByRole("button",{name:"Shared work proposals"}).click();
+   await viewer.getByRole("button",{name:"View",exact:true}).click();
+   await expect(viewer.getByRole("button",{name:"Add to shared board"})).toHaveCount(0);
+   await viewer.getByRole("button",{name:"Close",exact:true}).click();
+   await participants(owner).click();await owner.getByRole("button",{name:"Shared work proposals"}).click();
+   await owner.getByRole("button",{name:"View",exact:true}).click();
+   owner.once("dialog",d=>void d.accept());await owner.getByRole("button",{name:"Add to shared board"}).click();
+   await expect.poll(()=>accepted).toBe(true);
+   await expect(owner.getByText("File added to the shared board.")).toBeVisible();
+   await owner.getByRole("button",{name:"Close",exact:true}).click();
+   await participants(owner).click();await expect(owner.getByRole("checkbox",{name:"Allow guests to save and copy"})).toBeChecked();await owner.getByRole("checkbox",{name:"Allow guests to save and copy"}).uncheck();
+   await expect.poll(()=>copyAllowed).toBe(false);
    const editor=await client("editor");
    await editor.goto("/room/"+room+"#inviteToken="+editSecret);
    await expect(editor.getByRole("toolbar")).toHaveCount(1);

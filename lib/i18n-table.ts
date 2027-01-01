@@ -530,6 +530,8 @@ const ENTRIES: Entry[] = [
 ];
 
 const EXTRA: Record<string, [string, string]> = {
+ "workroom.saveLocalCopy":["Сохранить личную копию","Save a personal copy"],
+ "workroom.copyAllowed":["Сохранение копий разрешено","Copying is allowed"],
  "workroom.allowCopy":["Разрешить гостям сохранение и копирование","Allow guests to save and copy"],
  "workroom.title":["Файлы для совместной работы","Shared work proposals"],
  "workroom.submit":["Предложить файл","Present a file"],

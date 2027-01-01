@@ -332,7 +332,7 @@ export default function StudioConsole({
         : "border-zinc-800 bg-zinc-900 text-white hover:bg-zinc-800",
   );
   const participantStatusPill = (
-    <InviteMenu room={collabRoomId} role={roomRole} presence={collabPresence} dark={dark} ivory={ivory}>
+    <InviteMenu room={collabRoomId} role={roomRole} presence={collabPresence} dark={dark} ivory={ivory} canSaveCopy={canSaveCopy} onWorkroomProjects={onWorkroomProjects}>
     <button type="button"
       className={cn(
         "inline-flex h-9 min-h-9 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium tabular-nums transition",
@@ -1104,17 +1104,17 @@ export default function StudioConsole({
                         ? "bg-emerald-100 text-emerald-800"
                         : "bg-emerald-100 text-emerald-700"),
                 )}
-                title={t("action.saveHint")}
+                title={t(roomRole==="owner"?"action.saveHint":"workroom.saveLocalCopy")}
                 aria-expanded={saveNameOpen}
                 aria-controls={saveNameOpen ? popoverId : undefined}
-                aria-label={t("action.saveHint")}
+                aria-label={t(roomRole==="owner"?"action.saveHint":"workroom.saveLocalCopy")}
               >
                 {isSavingToDrawings ? (
                   <Loader2 className="h-4 w-4 shrink-0 animate-spin" strokeWidth={ICON} aria-hidden />
                 ) : (
                   <Save className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 )}
-                <span>{t("action.save")}</span>
+                <span>{t(roomRole==="owner"?"action.save":"workroom.saveLocalCopy")}</span>
               </button>
               {saveNameOpen && !isSavingToDrawings ? (
                 <div
