@@ -15,6 +15,7 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Op
  let closed=false, ready=false, role:RoomSnapshot["role"]="viewer";
  let tail=Promise.resolve(), timer:ReturnType<typeof setTimeout>|undefined;
  let poll:ReturnType<typeof setInterval>|undefined;
+ function canWrite(){return role!=="viewer";}
  function stop(){closed=true;clearTimeout(timer);clearInterval(poll);pending.clear();}
  function fail(error:unknown){
   if(denied(error)){stop();onDenied();}
@@ -51,7 +52,14 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole}:Op
     const newer=pending.get(object.id);
     if(newer?.base===object.base)pending.set(object.id,{...newer,base:revision});
    }catch(error){
-    if(denied(error))throw error;
+    if(denied(error)){
+     // A write can be denied by a role downgrade, not just revocation.
+     // Re-read authorization: a viewer retains read access; a revoked actor does not.
+     applied.delete(object.id);
+     await refresh();
+     if(!canWrite())return;
+     throw error;
+    }
     onError(error);
     applied.delete(object.id);
     pending.delete(object.id);

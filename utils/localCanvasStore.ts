@@ -10,6 +10,7 @@ export type LocalCanvasSnapshotRow = {
   updatedAt: number;
   pendingSync: boolean;
   savedName?: string;
+  secureRoom?: boolean;
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -31,6 +32,7 @@ export async function putLocalCanvasSnapshot(
   snapshot: CanvasSnapshot,
   pendingSync: boolean,
   savedName?: string,
+  secureRoom?: boolean,
 ): Promise<void> {
   const db = await openDb();
   await new Promise<void>((resolve, reject) => {
@@ -41,7 +43,7 @@ export async function putLocalCanvasSnapshot(
       const prior = existing.result as LocalCanvasSnapshotRow | undefined;
       // An older network acknowledgement must not overwrite a newer local save.
       if (prior && Date.parse(prior.snapshot.savedAt) > Date.parse(snapshot.savedAt)) return;
-      store.put({ id, snapshot, updatedAt: Date.now(), pendingSync, savedName:savedName??prior?.savedName } satisfies LocalCanvasSnapshotRow);
+      store.put({ id, snapshot, updatedAt: Date.now(), pendingSync, savedName:savedName??prior?.savedName, secureRoom:secureRoom??prior?.secureRoom } satisfies LocalCanvasSnapshotRow);
     };
     tx.onabort = () => reject(tx.error ?? new Error("IndexedDB transaction aborted"));
     tx.oncomplete = () => resolve();
@@ -64,7 +66,7 @@ export async function getLocalCanvasSnapshot(
   return row;
 }
 
-export type LocalDraftInfo = { id: string; updatedAt: number; savedName?:string };
+export type LocalDraftInfo = { id: string; updatedAt: number; savedName?:string; secureRoom?:boolean };
 /** List recoverable drafts without keeping complete image snapshots in React state. */
 export async function listLocalDrafts(): Promise<LocalDraftInfo[]> {
   const db = await openDb();
@@ -80,7 +82,7 @@ export async function listLocalDrafts(): Promise<LocalDraftInfo[]> {
         if (row.savedName || [row.snapshot.imgLayer, row.snapshot.textLayer, row.snapshot.drawLayer].some(
           layer => layer && typeof layer === "object" && Array.isArray((layer as { objects?: unknown[] }).objects)
             && ((layer as { objects: unknown[] }).objects.length > 0)
-        )) result.push({ id: row.id, updatedAt: row.updatedAt, savedName:row.savedName });
+        )) result.push({ id: row.id, updatedAt: row.updatedAt, savedName:row.savedName, secureRoom:row.secureRoom });
         cursor.continue();
       };
       req.onerror = () => reject(req.error);

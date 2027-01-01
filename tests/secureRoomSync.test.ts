@@ -33,6 +33,16 @@ describe("secure board synchronization",()=>{
    expect(f.api.writeObject).not.toHaveBeenCalled();
   }finally{f.sync.stop();}
  });
+ it("keeps read access when an editor is downgraded during a write",async()=>{
+  const f=fixture();try{
+   await f.sync.start();f.api.readRoom.mockResolvedValue({role:"viewer",objects:[]});
+   f.api.writeObject.mockRejectedValue({code:"42501"});
+   f.sync.change({id:other,layer:"text",payload:{text:"draft"},deleted:false});await f.sync.flush();
+   expect(f.onDenied).not.toHaveBeenCalled();
+   f.sync.change({id:other,layer:"text",payload:{text:"blocked"},deleted:false});await f.sync.flush();
+   expect(f.api.writeObject).toHaveBeenCalledTimes(1);
+  }finally{f.sync.stop();}
+ });
  it("applies only new snapshots and surfaces stale revisions",async()=>{
   const f=fixture();try{
    const o={id:other,layer:"draw" as const,payload:{value:1},revision:3,deleted:false};

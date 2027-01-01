@@ -27,7 +27,7 @@ const BROADCAST_CURSOR = "collab-cursor";
 const SNAPSHOT_REQUEST = "collab-snapshot-request";
 /** Параметр URL комнаты совместной работы (`?room=…`). */
 export const ROOM_PARAM = "room";
-export const MAX_ROOM_PARTICIPANTS = 10;
+export const MAX_ROOM_PARTICIPANTS = 20;
 const COLLAB_ID_KEY = "mbCollabId";
 const FORCE_EDIT_KEY = "mbForceEdit";
 

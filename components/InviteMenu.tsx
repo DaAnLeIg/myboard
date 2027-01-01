@@ -20,6 +20,8 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
   const [manualLink,setManualLink]=useState("");
   const [name,setName]=useState("");
   const [records,setRecords]=useState<Invitation[]>([]);
+  const [managing,setManaging]=useState<string|null>(null);
+  const managingRef=useRef(false);
   const online=connectedInviteIds(presence);
   const secureLinks=useRef(new Map<string,string>());
   useEffect(()=>{
@@ -32,7 +34,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
           const actual=await secureApi.listInvites(room);
           if(!active)return;
           setRecords(actual.filter(r=>!r.revokedAt).map((r,i)=>({id:r.inviteId,name:labels.find(l=>l.id===r.inviteId)?.name??t("invite.guestNumber",{n:i+1}),role:r.role,createdAt:Date.parse(r.createdAt),...(r.joined?{joinedAt:Date.parse(r.createdAt)}:{})})));
-        }catch{if(active)setRecords([]);}
+        }catch{if(active)setMessage(t("invite.manageFailed"));}
       };
       void refresh();const id=setInterval(()=>{if(open)void refresh();},3000);
       return()=>{active=false;clearInterval(id);};
@@ -55,7 +57,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
         try{writeInvitations(room,[...prior,record],localStorage);}catch{/* Local labels are optional; authorization stays on server. */}
         const url=buildSecureInviteUrl(window.location.origin,room,created.token);
         secureLinks.current.set(record.id,url);setRecords(old=>[...old,record]);setName("");return url;
-      }catch{setMessage(t("invite.storageFailed"));return null;}
+      }catch(e){setMessage(t(typeof e==="object"&&e!==null&&"code" in e&&e.code==="22023"?"invite.capacity":"invite.storageFailed"));return null;}
     }
     const id=crypto.randomUUID(),record:Invitation={id,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
     try{writeInvitations(room,[...prior,record],localStorage);}
@@ -63,6 +65,20 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
     setRecords([...prior,record]);setName("");
     window.dispatchEvent(new Event("myboard-invites-changed"));
     return buildInviteUrl(window.location.origin,room,access,id);
+  };
+  const manage=async(record:Invitation,action:GuestRole|"revoke")=>{
+    if(!secureEnabled||role!=="owner"||managingRef.current)return;
+    if(action==="revoke"&&!window.confirm(t("invite.disconnectConfirm",{name:record.name})))return;
+    managingRef.current=true;setManaging(record.id);setMessage("");
+    try{
+      await secureApi.manageInvite(room,record.id,action);
+      if(action==="revoke"){
+        secureLinks.current.delete(record.id);
+        setRecords(old=>old.filter(r=>r.id!==record.id));
+      }else setRecords(old=>old.map(r=>r.id===record.id?{...r,role:action}:r));
+      setMessage(t("invite.manageSaved"));
+    }catch{setMessage(t("invite.manageFailed"));}
+    finally{managingRef.current=false;setManaging(null);}
   };
   const copy=async(url:string)=>{
     try{await navigator.clipboard.writeText(url);setMessage(t("invite.copied"));return true;}
@@ -112,6 +128,10 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
               {records.map(r=>{const status=invitationStatus(r,online);return <li key={r.id} data-testid="invited-user" data-invite-status={status} className={cn("rounded-lg border p-1.5",status==="online"?"border-emerald-500/40 text-emerald-700 dark:text-emerald-300":"border-blue-500/35 text-blue-700 dark:text-blue-300")}>
                 <div className="flex items-start gap-1"><span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full",status==="online"?"bg-emerald-500":"bg-blue-500")}/><span className="min-w-0 break-words text-xs font-medium">{r.name}</span></div>
                 <p className="mt-0.5 text-[10px]">{t("invite.role."+r.role)} · {t("invite.status."+status)}</p>
+                {secureEnabled&&<div className="mt-1 flex flex-wrap gap-1">
+                  <button type="button" disabled={managing!==null} className="rounded border border-current/30 px-1.5 py-1 text-[11px] disabled:opacity-50" onClick={()=>void manage(r,r.role==="viewer"?"editor":"viewer")}>{t(r.role==="viewer"?"invite.allowEditing":"invite.viewOnly")}</button>
+                  <button type="button" disabled={managing!==null} className="rounded border border-red-500/50 px-1.5 py-1 text-[11px] text-red-600 dark:text-red-300 disabled:opacity-50" onClick={()=>void manage(r,"revoke")}>{t("invite.disconnect")}</button>
+                </div>}
                 <button type="button" className="mt-1 flex items-center gap-1 text-[10px] underline" onClick={()=>{if(secureEnabled){const url=secureLinks.current.get(r.id);if(url)void copy(url);else setMessage(t("invite.storageFailed"));}else void copy(buildInviteUrl(window.location.origin,room,r.role,r.id));}}><Copy className="h-3 w-3"/>{t("share.copyLink")}</button>
               </li>})}
               {untracked.map(p=><li key={p.clientId} className="rounded-lg border border-emerald-500/40 p-1.5 text-xs text-emerald-700 dark:text-emerald-300"><span className="break-words">{p.name||t("invite.untracked")}</span><p className="text-[10px]">{t("invite.status.online")} · {t("invite.untracked")}</p></li>)}

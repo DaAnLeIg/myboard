@@ -382,7 +382,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   },[]);
   const persistSnapshotLocally = useCallback(async (snapshot:CanvasSnapshot,_opts?:{pendingSync:boolean})=>{
     if(!isOwner)return;
-    await putLocalCanvasSnapshot(localSnapshotId,embedImages(snapshot),false);
+    await putLocalCanvasSnapshot(localSnapshotId,embedImages(snapshot),false,undefined,secureEnabled);
   },[localSnapshotId,isOwner,embedImages]);
 
   const ensureObjectUuid = (obj: fabric.Object | null | undefined) => {
@@ -1671,7 +1671,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     try{
       clearTextEditingVisuals();
       const snapshot=embedImages(snapshotFromCanvases(img,text,draw),true);
-      await putLocalCanvasSnapshot(localSnapshotId,snapshot,false,title);
+      await putLocalCanvasSnapshot(localSnapshotId,snapshot,false,title,secureEnabled);
       setDefaultWorkName(title);
       await upsertProjectLocal({id:localSnapshotId,name:title,updated_at:snapshot.savedAt}).catch(console.warn);
       requestSavedWorksRefresh();
@@ -1748,7 +1748,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     const recovered=secureEnabled?await restoreDeviceBoard(secureApi,name,snapshot):null;
     const room = recovered?.room??newOwnedRoom(), id = `draft:${room}`;
     const fresh = recovered?.snapshot??freshBoardIdentity(snapshot, () => crypto.randomUUID());
-    await putLocalCanvasSnapshot(id, fresh, true);
+    await putLocalCanvasSnapshot(id, fresh, true,undefined,secureEnabled);
     await upsertProjectLocal({ id, name, updated_at: fresh.savedAt });
     window.location.assign(`/?room=${room}`);
   };

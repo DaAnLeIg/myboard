@@ -530,6 +530,14 @@ const ENTRIES: Entry[] = [
 ];
 
 const EXTRA: Record<string, [string, string]> = {
+  "invite.capacity": ["Лимит: 20 участников, включая владельца. Отзови неиспользуемое приглашение.", "Limit: 20 participants including the owner. Revoke an unused invitation."],
+  "invite.allowEditing": ["Разрешить редактирование", "Allow editing"],
+  "invite.viewOnly": ["Только просмотр", "View only"],
+  "invite.disconnect": ["Отключить", "Disconnect"],
+  "invite.disconnectConfirm": ["Отключить {name}? Старая ссылка больше не даст доступа.", "Disconnect {name}? Their old link will no longer grant access."],
+  "invite.manageSaved": ["Права обновлены.", "Access updated."],
+  "invite.manageFailed": ["Не удалось обновить или проверить права. Повтори попытку.", "Could not update or verify access. Try again."],
+  "library.privateCopyConfirm": ["Не удалось открыть прежнюю комнату. Создать новую защищённую копию без старых приглашений?", "The previous room is unavailable. Create a new private copy without the old invitations?"],
   "library.localDraft": ["Локальный черновик", "Local draft"],
   "library.localDrafts": ["Черновики на этом устройстве", "Drafts on this device"],
   "library.noCloudWorks": ["Нет облачных работ.", "No cloud works."],

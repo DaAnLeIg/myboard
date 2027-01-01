@@ -80,7 +80,7 @@ begin
   owner := myboard_private.lock_room(p_room);
   if actor<>owner then raise exception 'Owner required' using errcode='42501'; end if;
   if p_role is null or p_role not in ('viewer','editor') then raise exception 'Invalid role' using errcode='22023'; end if;
-  if (select count(*) from myboard_private.invites i where i.room_id=p_room and i.revoked_at is null)>=9 then
+  if (select count(*) from myboard_private.invites i where i.room_id=p_room and i.revoked_at is null)>=19 then
     raise exception 'Room invitation limit reached' using errcode='22023';
   end if;
   secret := replace(gen_random_uuid()::text,'-','')||replace(gen_random_uuid()::text,'-','');

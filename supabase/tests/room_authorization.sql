@@ -92,9 +92,15 @@ begin
   if not public.mb_manage_invite(room,(e->>'inviteId')::uuid,'viewer') then raise exception 'Role change failed'; end if;
   perform set_config('request.jwt.claim.sub',editor_id::text,true);
   if public.mb_read_room(room)->>'role' <> 'viewer' then raise exception 'Role change not effective'; end if;
+  if public.mb_join_room(room,e->>'token') <> 'viewer' then raise exception 'Old link did not retain downgraded rights'; end if;
   begin perform public.mb_write_object(room,obj,'draw','{"content":"after downgrade"}',3); raise exception 'Downgraded guest wrote';
   exception when insufficient_privilege then null; end;
 
+  perform set_config('request.jwt.claim.sub',owner_id::text,true);
+  if not public.mb_manage_invite(room,(e->>'inviteId')::uuid,'editor') then raise exception 'Role upgrade failed'; end if;
+  perform set_config('request.jwt.claim.sub',editor_id::text,true);
+  if public.mb_join_room(room,e->>'token') <> 'editor' then raise exception 'Old link did not retain upgraded rights'; end if;
+  if public.mb_write_object(room,obj,'draw','{"content":"after upgrade"}',3) <> 4 then raise exception 'Upgraded guest cannot write'; end if;
   perform set_config('request.jwt.claim.sub',owner_id::text,true);
   if not public.mb_manage_invite(room,(e->>'inviteId')::uuid,'revoke') then raise exception 'Revocation failed'; end if;
   perform set_config('request.jwt.claim.sub',editor_id::text,true);
@@ -131,8 +137,8 @@ begin
  perform set_config('request.jwt.claim.sub',owner_id::text,true);
  room:=public.mb_create_room(); second_room:=public.mb_create_room();
  e:=public.mb_make_invite(room,'editor'); v:=public.mb_make_invite(room,'viewer');
- for n in 1..7 loop perform public.mb_make_invite(room,'viewer'); end loop;
- begin perform public.mb_make_invite(room,'viewer'); raise exception 'Tenth invitation admitted'; exception when invalid_parameter_value then null; end;
+ for n in 1..17 loop perform public.mb_make_invite(room,'viewer'); end loop;
+ begin perform public.mb_make_invite(room,'viewer'); raise exception 'Twentieth guest invitation admitted'; exception when invalid_parameter_value then null; end;
  path:=room::text||'/'||gen_random_uuid()::text||'.png';
  other_path:=second_room::text||'/'||gen_random_uuid()::text||'.png';
  insert into storage.objects(bucket_id,name) values('myboard-room-media',path),('myboard-room-media',other_path);

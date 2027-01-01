@@ -5,6 +5,7 @@ import { FolderOpen, Loader2, RefreshCw, Share2, Trash2, X } from "lucide-react"
 import { listLocalDrafts, getLocalCanvasSnapshot, putLocalCanvasSnapshot, type LocalDraftInfo } from "../utils/localCanvasStore";
 import { db, upsertProjectLocal } from "../lib/db";
 import { restoreDeviceBoard } from "../utils/secureBoardRestore";
+import { resolveSavedRoom } from "../utils/savedRoomAccess";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
 import { supabase } from "../utils/supabaseClient";
 const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
@@ -96,15 +97,13 @@ export default function LibraryModal() {
     try{
       const mappingKey="myboard.private-copy.v1:"+original;
       const mapped=localStorage.getItem(mappingKey);
-      for(const candidate of [mapped,original]){
-        if(!candidate)continue;
-        try{const current=await secureApi.readRoom(candidate);if(current.role==="owner"){window.location.assign(`/?room=${encodeURIComponent(candidate)}`);return;}}
-        catch(e){if(typeof e!=="object"||e===null||!("code" in e)||e.code!=="42501")throw e;}
-      }
+      const current=await resolveSavedRoom(secureApi,original,mapped,!!d.secureRoom);
+      if(current){window.location.assign(`/?room=${encodeURIComponent(current)}`);return;}
+      if(!window.confirm(t("library.privateCopyConfirm")))return;
       const local=await getLocalCanvasSnapshot(d.id);if(!local)throw Error("Device copy unavailable");
       const result=await restoreDeviceBoard(secureApi,d.name,local.snapshot);
       const id="draft:"+result.room;
-      await putLocalCanvasSnapshot(id,result.snapshot,false,result.name);
+      await putLocalCanvasSnapshot(id,result.snapshot,false,result.name,true);
       await upsertProjectLocal({id,name:result.name,updated_at:result.snapshot.savedAt});
       localStorage.setItem(mappingKey,result.room);
       window.location.assign(`/?room=${result.room}`);
