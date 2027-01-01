@@ -10,6 +10,7 @@ type Drag={pointer:number;object:Path;mode:"move"|"rotate";original:ShapeModel;c
 const read=(o:Path)=>parseShapeModel((o as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]);
 const setModel=(o:Path,m:ShapeModel)=>o.set({[SHAPE_MODEL_KEY]:JSON.stringify(m)} as object);
 function restore(d:Drag){
+  if(!read(d.object))return;
   d.object.set({path:d.path,pathOffset:d.pathOffset,width:d.width,height:d.height,left:d.left,top:d.top});
   setModel(d.object,d.original);d.object.setCoords();
 }
@@ -55,6 +56,7 @@ export function ShapeHandles({canvas,enabled,moveLabel,rotateLabel}:{canvas:Canv
   };
   const move=(e:ReactPointerEvent<HTMLButtonElement>)=>{
     const d=drag.current;if(!d||d.pointer!==e.pointerId||!canvas)return;
+    if(!read(d.object)){drag.current=null;return;}
     e.preventDefault();e.stopPropagation();
     const r=canvas.upperCanvasEl.getBoundingClientRect();if(!r.width||!r.height)return;
     if(d.mode==="move"){
@@ -77,7 +79,7 @@ export function ShapeHandles({canvas,enabled,moveLabel,rotateLabel}:{canvas:Canv
     const d=drag.current;if(!d||d.pointer!==e.pointerId||!canvas)return;
     e.stopPropagation();drag.current=null;
     if(!commit)restore(d);
-    else if(d.changed){setModel(d.object,d.current);d.object.setCoords();canvas.fire("object:modified",{target:d.object});}
+    else if(d.changed&&read(d.object)){setModel(d.object,d.current);d.object.setCoords();canvas.fire("object:modified",{target:d.object});}
     canvas.requestRenderAll();
   };
   if(!enabled)return null;

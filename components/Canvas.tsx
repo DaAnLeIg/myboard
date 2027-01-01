@@ -23,6 +23,8 @@ import { importPdfSnapshot } from "../utils/pdfImport";
 import { shapePath, isShapeTool, type ShapeTool } from "../utils/shapePath";
 import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import { ShapeHandles } from "./ShapeHandles";
+import {eraseFromObject,hydrateCanvasMasks,serializeMaskedLayer} from "../utils/objectErase";
+import {appendErasePoint,type XY} from "../utils/eraseMaskModel";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
 import { useWorkroom } from "../hooks/useWorkroom";
@@ -72,9 +74,6 @@ export {
   BOARD_WIDTH_CLASS,
 } from "../lib/boardLayout";
 
-type FabricWithEraser = typeof fabric & {
-  EraserBrush?: new (canvas: fabric.Canvas) => fabric.BaseBrush;
-};
 
 const TEXT_HORIZONTAL_PADDING = 14;
 const TEXT_MIN_LEFT = 20;
@@ -345,9 +344,9 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   const snapshotFromCanvases = useCallback((
     imgCanvas: fabric.Canvas, textCanvas: fabric.Canvas, drawCanvas: fabric.Canvas,
   ): CanvasSnapshot => ({
-    imgLayer: imgCanvas.toObject([...SNAPSHOT_IMAGE_PROPS, OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
-    textLayer: textCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
-    drawLayer: drawCanvas.toObject([OBJECT_UPDATED_AT_KEY, "mbCollabId", SHAPE_MODEL_KEY]),
+    imgLayer: serializeMaskedLayer(imgCanvas,[...SNAPSHOT_IMAGE_PROPS, OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    textLayer: serializeMaskedLayer(textCanvas,[OBJECT_UPDATED_AT_KEY, "mbCollabId"]),
+    drawLayer: serializeMaskedLayer(drawCanvas,[OBJECT_UPDATED_AT_KEY, "mbCollabId", SHAPE_MODEL_KEY]),
     canvasWidth: drawCanvas.getWidth(),
     canvasHeight: drawCanvas.getHeight(),
     savedAt: new Date().toISOString(),
@@ -751,6 +750,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         return;
       }
 
+      for(const canvas of [imgCanvas,textCanvas,drawCanvas])hydrateCanvasMasks(canvas);
       imgCanvas.renderAll();
       textCanvas.renderAll();
       drawCanvas.renderAll();
@@ -1112,13 +1112,38 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     });
 
     let shapeStart: { x: number; y: number; tool: ShapeTool } | null = null;
-    const clearShapePreview = () => {shapeStart=null;shapePreviewPathRef.current?.setAttribute("d","");};
+    let erasePoints:XY[]|null=null;
+    let trashLast:XY|null=null;
+    const clearShapePreview = () => {shapeStart=null;erasePoints=null;trashLast=null;shapePreviewPathRef.current?.setAttribute("d","");};
+    const renderErasePreview=()=>{
+      const svg=shapePreviewSvgRef.current,path=shapePreviewPathRef.current;if(!svg||!path||!erasePoints?.length)return;
+      const points=erasePoints;
+      svg.setAttribute("viewBox",`0 0 ${drawCanvas.getWidth()} ${drawCanvas.getHeight()}`);
+      path.setAttribute("d","M"+points.map(p=>p.x+" "+p.y).join("L")+(points.length===1?"l0.01 0":""));
+      path.setAttribute("stroke","#a1a1aa");path.setAttribute("stroke-width","24");path.setAttribute("stroke-opacity","0.55");
+    };
+    const finishErase=(last:XY)=>{
+      if(!erasePoints)return;
+      const points=erasePoints;appendErasePoint(points,last,0.2);erasePoints=null;shapePreviewPathRef.current?.setAttribute("d","");
+      if(pinchingRef.current||activeToolRef.current!=="eraser"||isLoadingDrawingRef.current)return;
+      // A single gesture is one undo transaction, even across all three layers.
+      let changed=false;
+      for(const canvas of [imgCanvas,textCanvas,drawCanvas]){
+        for(const object of canvas.getObjects()){
+          try{if(eraseFromObject(object,points,12)){changed=true;canvas.fire("object:modified",{target:object});}}
+          catch(e){console.warn("Unable to erase object",e);bumpNetworkError();}
+        }
+        canvas.requestRenderAll();
+      }
+      if(changed){void commitUndoHistory();queueSaveDocument();}
+    };
     const renderShapePreview = (pos:{x:number;y:number}) => {
       if(!shapeStart)return;
       const svg=shapePreviewSvgRef.current,path=shapePreviewPathRef.current;
       if(!svg||!path)return;
       svg.setAttribute("viewBox",`0 0 ${drawCanvas.getWidth()} ${drawCanvas.getHeight()}`);
       path.setAttribute("d",shapePath(shapeStart.tool,shapeStart,pos)??"");
+      path.removeAttribute("stroke-opacity");
       path.setAttribute("stroke",pencilColorRef.current);
       path.setAttribute("stroke-width",String(pencilWidthRef.current));
     };
@@ -1163,7 +1188,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       if(e.touches.length){e.stopPropagation();return;}
       // Permit Fabric to clean up its original touch sequence, but keep drawing off until the event completes.
       pinch=null;panDragRef.current=null;
-      queueMicrotask(()=>{pinchingRef.current=false;if(boardContainerRef.current)delete boardContainerRef.current.dataset.myboardPinching;drawCanvas.isDrawingMode=wasDrawing&&canEdit&&!isImageDeleteModeRef.current&&(activeToolRef.current==="pencil"||activeToolRef.current==="eraser");});
+      queueMicrotask(()=>{pinchingRef.current=false;if(boardContainerRef.current)delete boardContainerRef.current.dataset.myboardPinching;drawCanvas.isDrawingMode=wasDrawing&&canEdit&&!isImageDeleteModeRef.current&&activeToolRef.current==="pencil";});
     };
     section?.addEventListener("touchstart",beginPinch,{capture:true,passive:false});
     document.addEventListener("touchmove",movePinch,{capture:true,passive:false});
@@ -1173,16 +1198,19 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     drawCanvas.upperCanvasEl.addEventListener("pointercancel",clearShapePreview);
     drawCanvas.on("mouse:down", (event) => {
       const tool = activeToolRef.current;
+      if(canEdit&&tool==="eraser"&&!isImageDeleteModeRef.current&&!pinchingRef.current&&!isLoadingDrawingRef.current){void commitUndoHistory();erasePoints=[drawCanvas.getScenePoint(event.e)];renderErasePreview();return;}
       if (!canEdit || !isShapeTool(tool) || isImageDeleteModeRef.current || isLoadingDrawingRef.current) return;
       const pos = drawCanvas.getScenePoint(event.e);
       shapeStart = { x: pos.x, y: pos.y, tool };
     });
     drawCanvas.on("mouse:move",event=>{
+      if(erasePoints){if(pinchingRef.current||activeToolRef.current!=="eraser"){clearShapePreview();return;}appendErasePoint(erasePoints,drawCanvas.getScenePoint(event.e));renderErasePreview();return;}
       if(!shapeStart)return;
       if(shapeStart.tool!==activeToolRef.current||isLoadingDrawingRef.current){clearShapePreview();return;}
       renderShapePreview(drawCanvas.getScenePoint(event.e));
     });
     drawCanvas.on("mouse:up", (event) => {
+      if(erasePoints){finishErase(drawCanvas.getScenePoint(event.e));return;}
       const start = shapeStart;
       clearShapePreview();
       if (!start || start.tool !== activeToolRef.current || isLoadingDrawingRef.current) return;
@@ -1329,25 +1357,24 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       queueSaveDocument();
     });
 
-    const deleteImageOnTap=(event:fabric.TPointerEventInfo)=>{
-      if (!isImageDeleteModeRef.current || pinchingRef.current) {
-        return;
+    const trashAt=(point:XY)=>{
+      if(!canEdit||!isImageDeleteModeRef.current||pinchingRef.current)return;
+      const from=trashLast??point,steps=Math.max(1,Math.ceil(Math.hypot(point.x-from.x,point.y-from.y)/5));
+      let changed=false;
+      for(const object of imgCanvas.getObjects()){
+        if(!(object instanceof fabric.FabricImage))continue;
+        let hit=false;
+        for(let n=0;n<=steps;n++){const q=n/steps;if(object.containsPoint(new fabric.Point(from.x+(point.x-from.x)*q,from.y+(point.y-from.y)*q))){hit=true;break;}}
+        if(!hit)continue;
+        if(lastInsertedImageRef.current===object)lastInsertedImageRef.current=null;
+        imgCanvas.remove(object);changed=true;
       }
-      const target = event.target ?? imgCanvas.getActiveObject();
-      if (!(target instanceof fabric.FabricImage)) {
-        return;
-      }
-      if (lastInsertedImageRef.current === target) {
-        lastInsertedImageRef.current = null;
-      }
-      imgCanvas.remove(target);
-      imgCanvas.discardActiveObject();
-      imgCanvas.renderAll();
-      scheduleRecalc();
-      queueSaveDocument();
+      trashLast=point;
+      if(changed){imgCanvas.discardActiveObject();imgCanvas.requestRenderAll();scheduleRecalc();queueSaveDocument();}
     };
-    imgCanvas.on("mouse:down",event=>{if(!isTouchInput(event.e))deleteImageOnTap(event);});
-    imgCanvas.on("mouse:up",event=>{if(isTouchInput(event.e))deleteImageOnTap(event);});
+    imgCanvas.on("mouse:down",event=>{if(canEdit&&isImageDeleteModeRef.current&&!pinchingRef.current){trashLast=imgCanvas.getScenePoint(event.e);trashAt(trashLast);}});
+    imgCanvas.on("mouse:move",event=>{if(trashLast)trashAt(imgCanvas.getScenePoint(event.e));});
+    imgCanvas.on("mouse:up",event=>{if(trashLast)trashAt(imgCanvas.getScenePoint(event.e));trashLast=null;});
 
     [imgCanvas, textCanvas, drawCanvas].forEach((canvas) => {
       canvas.on("object:added", (evt) => {
@@ -1510,6 +1537,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       return;
     }
 
+    if(imgCanvasRef.current){imgCanvasRef.current.skipTargetFind=isImageDeleteMode; if(isImageDeleteMode)imgCanvasRef.current.discardActiveObject();}
     const isTextMode = activeTool === "text";
     const isPanMode = activeTool === "pan";
     const textPointerEvents = !canEdit || isImageDeleteMode || isPanMode ? "none" : "auto";
@@ -1531,26 +1559,12 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       return;
     }
 
-    if (activeTool === "eraser") {
-      const EraserBrush = (fabric as FabricWithEraser).EraserBrush;
-      if (EraserBrush) {
-        drawCanvas.freeDrawingBrush = new EraserBrush(drawCanvas);
-      } else {
-        const brush = new fabric.PencilBrush(drawCanvas);
-        brush.width = 24;
-        brush.color = "#000000";
-        drawCanvas.freeDrawingBrush = brush;
-      }
-    } else {
-      const brush = new fabric.PencilBrush(drawCanvas);
-      brush.width = pencilWidth;
-      brush.color = pencilColor;
-      drawCanvas.freeDrawingBrush = brush;
+    if(activeTool!=="eraser"){
+      const brush=new fabric.PencilBrush(drawCanvas);brush.width=pencilWidth;brush.color=pencilColor;drawCanvas.freeDrawingBrush=brush;
     }
-    drawCanvas.skipTargetFind = isShapeTool(activeTool) || activeTool === "pan";
-    drawCanvas.defaultCursor = isShapeTool(activeTool) ? "crosshair" : "default";
-    drawCanvas.isDrawingMode =
-      canEdit && !isImageDeleteMode && (activeTool === "pencil" || activeTool === "eraser");
+    drawCanvas.skipTargetFind = isShapeTool(activeTool) || activeTool === "pan" || activeTool==="eraser";
+    drawCanvas.defaultCursor = isShapeTool(activeTool)||activeTool==="eraser" ? "crosshair" : "default";
+    drawCanvas.isDrawingMode = canEdit && !isImageDeleteMode && activeTool === "pencil";
     textCanvas.defaultCursor = activeTool === "text" ? "text" : "default";
   }, [activeTool, isImageDeleteMode, pencilColor, pencilWidth,canEdit,canvasesReady]);
 

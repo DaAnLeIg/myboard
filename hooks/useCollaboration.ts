@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type Canvas,
-  type FabricObject,
+  FabricObject,
   FabricImage,
   IText,
   Path,
@@ -21,6 +21,7 @@ import { STORAGE_PATH_KEY } from "../utils/imageStorage";
 import {imageDataUrl} from "../utils/roomPhoto";
 import {createSessionMediaCache} from "../utils/sessionMediaCache";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
+import {ERASE_MASK_KEY,hydrateEraseMask} from "../utils/objectErase";
 import type { RoomRole } from "../utils/roomAccess";
 import {normalizePresence,type RoomPresence} from "../utils/invitationPresence";
 
@@ -52,6 +53,7 @@ void (function registerCollabId() {
   addCustomProp(Textbox, FORCE_EDIT_KEY);
   addCustomProp(Path, COLLAB_ID_KEY);
   addCustomProp(Path, SHAPE_MODEL_KEY);
+  for(const C of [FabricObject,FabricImage,IText,Textbox,Path])addCustomProp(C,ERASE_MASK_KEY);
 })();
 
 const COLORS = [
@@ -428,7 +430,7 @@ export async function upsertObjectOnCanvas(
         const replacement=Array.isArray(nextPath)&&model?new Path(nextPath as Path["path"]):null;
         existing.set({
           ...(replacement?{width:replacement.width,height:replacement.height,pathOffset:replacement.pathOffset}:{}),
-          ...(model?{[SHAPE_MODEL_KEY]:JSON.stringify(model)}:{}),
+          [SHAPE_MODEL_KEY]:model?JSON.stringify(model):undefined,
           ...pickTransform(data),
           ...(Array.isArray(nextPath) ? { path: nextPath } : {}),
           fill: (data as { fill?: unknown }).fill,
@@ -509,6 +511,7 @@ export async function upsertObjectOnCanvas(
     if (collabId) {
       (el as FabricObject & { set: (k: string, v: string) => void }).set(COLLAB_ID_KEY, collabId);
     }
+    if(existing)canvas.remove(existing);
     canvas.add(el);
     canvas.discardActiveObject();
     canvas.requestRenderAll();
@@ -516,7 +519,8 @@ export async function upsertObjectOnCanvas(
     console.warn("collab: upsertObjectOnCanvas failed", e);
     if(allowPrivateImage)throw e;
   } finally {
-    isApplyingRemoteRef.current = false;
+    try{if(collabId){const applied=findObjectByCollabId(canvas,collabId);if(applied){hydrateEraseMask(applied,data[ERASE_MASK_KEY]??null);canvas.requestRenderAll();}}}
+    finally{isApplyingRemoteRef.current = false;}
   }
 }
 
@@ -770,7 +774,7 @@ export function useRoomCollaboration({
             const remoteSrc=layer==="img"?getRemoteImageSrc(object):undefined;
             if(layer==="img"&&!remoteSrc)continue;
             const id = ensureCollabId(object);
-            const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY, SHAPE_MODEL_KEY]) as Record<string, unknown>;
+            const data = object.toObject([COLLAB_ID_KEY, STORAGE_PATH_KEY, SHAPE_MODEL_KEY, ERASE_MASK_KEY]) as Record<string, unknown>;
             if(remoteSrc)data.src=remoteSrc;
             data[COLLAB_ID_KEY] = id;
             data[FORCE_EDIT_KEY] = false;
@@ -885,7 +889,7 @@ export function useRoomCollaboration({
         roomId,
         senderId: clientIdRef.current,
         layer: "text",
-        object: wrapDrawEvent("add", fabricType, d),
+        object: wrapDrawEvent("add", fabricType, {...d,[ERASE_MASK_KEY]:o.get(ERASE_MASK_KEY)??null}),
       });
     };
 
@@ -931,7 +935,7 @@ export function useRoomCollaboration({
         roomId,
         senderId: clientIdRef.current,
         layer: "img",
-        object: wrapDrawEvent("add", "image", d),
+        object: wrapDrawEvent("add", "image", {...d,[ERASE_MASK_KEY]:obj.get(ERASE_MASK_KEY)??null}),
       });
     };
 
@@ -962,6 +966,7 @@ export function useRoomCollaboration({
         globalCompositeOperation: o.globalCompositeOperation,
         path: pathObj.path,
         ...(parseShapeModel((o as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY])?{[SHAPE_MODEL_KEY]:(o as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]}:{}),
+        [ERASE_MASK_KEY]:o.get(ERASE_MASK_KEY)??null,
       };
       d[COLLAB_ID_KEY] = (o as FabricObject & { get: (k: string) => unknown }).get(COLLAB_ID_KEY);
       sendAdd({
@@ -1020,7 +1025,7 @@ export function useRoomCollaboration({
       if (!isFabricTextType(t.type as string | undefined)) {
         return;
       }
-      if(secureSync&&role==="owner"){sendTextUpsert(t);return;}
+      if(t.get(ERASE_MASK_KEY)||(secureSync&&role==="owner")){sendTextUpsert(t);return;}
       if (textModTimer.current) {
         clearTimeout(textModTimer.current);
       }
@@ -1061,7 +1066,7 @@ export function useRoomCollaboration({
       if (!isFabricImageType(t.type)) {
         return;
       }
-      if(secureSync&&role==="owner"){sendImageUpsert(t);return;}
+      if(t.get(ERASE_MASK_KEY)||(secureSync&&role==="owner")){sendImageUpsert(t);return;}
       if (imgModTimer.current) {
         clearTimeout(imgModTimer.current);
       }
@@ -1077,10 +1082,15 @@ export function useRoomCollaboration({
         return;
       }
       if (t.type !== "Path" && t.type !== "path") {
+        if(t.get(ERASE_MASK_KEY)){
+          ensureCollabId(t);
+          const data=t.toObject([COLLAB_ID_KEY,ERASE_MASK_KEY]) as Record<string,unknown>;delete data.clipPath;
+          sendAdd({type:"collab-object-add",roomId,senderId:clientIdRef.current,layer:"draw",object:wrapDrawEvent("add",String(data.type),data)});
+        }
         return;
       }
       const now = performance.now();
-      if (!parseShapeModel((t as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]) && now - drawLastSentAtRef.current < DRAW_COORDS_THROTTLE_MS) {
+      if (!t.get(ERASE_MASK_KEY) && !parseShapeModel((t as unknown as Record<string,unknown>)[SHAPE_MODEL_KEY]) && now - drawLastSentAtRef.current < DRAW_COORDS_THROTTLE_MS) {
         return;
       }
       drawLastSentAtRef.current = now;

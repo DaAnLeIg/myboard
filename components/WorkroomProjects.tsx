@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState,type ChangeEvent} from "react";
 import {X} from "lucide-react";
 import * as fabric from "fabric";
+import {hydrateCanvasMasks} from "../utils/objectErase";
 import {useLocale} from "../contexts/LocaleContext";
 import {createSecureRoomApi} from "../utils/secureRoomApi";
 import {supabase} from "../utils/supabaseClient";
@@ -18,7 +19,7 @@ function Preview({snapshot}:{snapshot:CanvasSnapshot}){
   if(!ref.current)return;
   const c=new fabric.StaticCanvas(ref.current,{width:snapshot.canvasWidth,height:snapshot.canvasHeight,enableRetinaScaling:false,backgroundColor:"#fff"});
   let active=true;
-  void c.loadFromJSON({objects:[...projectObjects(snapshot.imgLayer),...projectObjects(snapshot.textLayer),...projectObjects(snapshot.drawLayer)]}).then(()=>{if(active)c.renderAll();}).catch(()=>{});
+  void c.loadFromJSON({objects:[...projectObjects(snapshot.imgLayer),...projectObjects(snapshot.textLayer),...projectObjects(snapshot.drawLayer)]}).then(()=>{if(active){hydrateCanvasMasks(c);c.renderAll();}}).catch(()=>{});
   return()=>{active=false;void c.dispose();};
  },[snapshot]);
  return <div className="max-h-[45dvh] overflow-auto bg-white"><canvas ref={ref} style={{maxWidth:"100%",height:"auto"}}/></div>;

@@ -6,7 +6,7 @@ type Item={id:string;layer:string;payload:Record<string,unknown>|null;revision:n
 test.describe("private room browser contract (isolated mock transport)",()=>{
  test.skip(process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS!=="1","Requires private-mode build");
  test("owner saves, invited viewer reads, outsider and revoked editor are denied",async({browser})=>{
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   const room=randomUUID(),invite=randomUUID(),secret="a".repeat(64),editSecret="b".repeat(64);
   const records=new Map<string,Item>();let revoked=false,joinedViewer=false,joinedEditor=false,legacyCalls=0;
   const contexts:BrowserContext[]=[];
@@ -142,8 +142,33 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    });
    await expect.poll(()=>visiblePhoto(owner)).toBe(true);
    await expect.poll(()=>visiblePhoto(viewer),{timeout:15000}).toBe(true);expect(viewerDownloads).toBe(2);
-   records.set(photo.id,{...photo,revision:photo.revision+1,payload:{...photo.payload,left:25}});
-   await viewer.waitForTimeout(3000);expect(viewerDownloads).toBe(2);
+   // A partial erasure is transparent on the photo layer and is replicated, without deleting the photo.
+   const alpha=async(page:typeof owner,x:number,y:number)=>page.locator("canvas.lower-canvas").first().evaluate((el,point)=>{
+    const c=el as HTMLCanvasElement;const dpr=devicePixelRatio;
+    return c.getContext("2d")!.getImageData(Math.round(point.x*dpr),Math.round(point.y*dpr),1,1).data[3];
+   },{x,y});
+   const at=async(page:typeof owner,x:number,y:number)=>{
+    const r=await page.locator("canvas.lower-canvas").first().boundingBox();if(!r)throw Error("Missing board");
+    await page.touchscreen.tap(r.x+x*r.width/640,r.y+y*r.width/640);
+   };
+   await expect.poll(()=>alpha(owner,180,200)).toBeGreaterThan(200);
+   await owner.getByRole("button",{name:"Eraser",exact:true}).click();
+   await at(owner,180,200);
+   await expect.poll(()=>typeof records.get(photo.id)?.payload?.mbEraseMask).toBe("string");
+   await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
+   await expect.poll(()=>alpha(viewer,180,200)).toBeLessThan(30);
+   expect(await alpha(owner,220,200)).toBeGreaterThan(200);
+   expect(await alpha(viewer,220,200)).toBeGreaterThan(200);
+   await owner.reload();await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
+   await expect.poll(()=>alpha(owner,220,200)).toBeGreaterThan(200);
+   // The separate trash tool removes the entire image on contact.
+   await owner.getByRole("button",{name:"Image remove mode",exact:true}).click();
+   await at(owner,220,200);
+   await expect.poll(()=>records.get(photo.id)?.deleted).toBe(true);
+   await expect.poll(()=>visiblePhoto(viewer)).toBe(false);
+   await owner.getByRole("button",{name:"Image remove mode",exact:true}).click();
+   await viewer.waitForTimeout(1000);expect(viewerDownloads).toBe(2);
    // A guest who has not been granted copy permission has no persistent board snapshot.
    expect(await viewer.evaluate(async()=>{const dbs=await indexedDB.databases();return dbs.some(d=>d.name==="myboard-local");})).toBe(false);
    // Owner grants copy without giving the viewer editing rights.
