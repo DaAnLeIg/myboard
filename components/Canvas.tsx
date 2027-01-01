@@ -10,6 +10,7 @@ import {
 } from "../utils/drawingsApi";
 import {
   getMinDocumentHeightForWidth,
+  photoFrame, fittedPhotoWidth,
   insertImageFromFile,
   patchImageLayerForLoad,
   SNAPSHOT_IMAGE_PROPS,
@@ -925,7 +926,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
     textCanvas.upperCanvasEl.style.pointerEvents = "auto";
     drawCanvas.upperCanvasEl.style.pointerEvents = "auto";
 
-    const getLowestContentBottom = () => {
+    const getRequiredHeight = (width:number) => {
       let maxBottom = 0;
       [imgCanvas, textCanvas, drawCanvas].forEach((canvas) => {
         canvas.getObjects().forEach((obj) => {
@@ -933,17 +934,22 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
             return;
           }
           const rect = obj.getBoundingRect();
-          maxBottom = Math.max(maxBottom, rect.top + rect.height);
+          const padding=obj instanceof fabric.FabricImage?photoFrame(width).vertical:DOCUMENT_BOTTOM_PADDING;
+          maxBottom = Math.max(maxBottom, rect.top + rect.height + padding);
         });
       });
       return maxBottom;
     };
 
-    const getRightmostContentEdge = () => {
+    const getRequiredWidth = () => {
       let edge = 0;
       [imgCanvas, textCanvas, drawCanvas].forEach(canvas => canvas.getObjects().forEach(obj => {
         if (!obj.visible) return;
         const rect = obj.getBoundingRect();
+        if(obj instanceof fabric.FabricImage){
+          const fitted=fittedPhotoWidth(rect);
+          if(fitted!==null){edge=Math.max(edge,fitted);return;}
+        }
         if (obj instanceof fabric.Textbox) {
           // A textbox's empty space is not content; do not expand merely because its box fills the page.
           const ctx = textCanvas.contextContainer;
@@ -951,8 +957,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
           ctx.font = `${obj.fontStyle ?? "normal"} ${obj.fontWeight ?? "normal"} ${obj.fontSize ?? 14}px ${obj.fontFamily ?? "Arial"}`;
           const measured = Math.max(0,...(obj.text ?? "").split("\n").map(line => ctx.measureText(line).width));
           ctx.restore();
-          edge = Math.max(edge, rect.left + Math.min(rect.width, measured * (obj.scaleX ?? 1)));
-        } else edge = Math.max(edge, rect.left + rect.width);
+          edge = Math.max(edge, rect.left + Math.min(rect.width, measured * (obj.scaleX ?? 1)) + DOCUMENT_RIGHT_PADDING);
+        } else edge = Math.max(edge, rect.left + rect.width + DOCUMENT_RIGHT_PADDING);
       }));
       return edge;
     };
@@ -1010,7 +1016,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
       const mobile = window.matchMedia("(max-width: 639px), (hover: none) and (pointer: coarse)").matches;
       const visibleWidth = mobile ? Math.max(1,window.innerWidth-24) : Math.min(653,Math.max(1,Math.floor(window.innerWidth*0.6133)));
       const previousWidth = logicalBoardWidthRef.current || (mobile ? MOBILE_VISIBLE_LOGICAL_WIDTH : Math.max(320,visibleWidth));
-      const requiredRight = Math.ceil(getRightmostContentEdge()+DOCUMENT_RIGHT_PADDING);
+      const requiredRight = Math.ceil(getRequiredWidth());
       // Never crop existing wide imported documents; only bound new automatic expansion.
       const width = Math.max(previousWidth,mobile ? MOBILE_VISIBLE_LOGICAL_WIDTH : 0,Math.min(A4_LOGICAL_WIDTH,requiredRight));
       logicalBoardWidthRef.current = width;
@@ -1018,10 +1024,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
       const displayWidth = Math.max(1,Math.ceil(baseDisplayWidth*displayZoomRef.current));
       setCanvasDisplayWidth(prev=>prev===displayWidth?prev:displayWidth);
       const minHeight = getMinDocumentHeightForWidth(width);
-      const contentBottom = getLowestContentBottom();
+      const contentBottom = getRequiredHeight(width);
       const nextHeight = Math.max(
         minHeight,
-        Math.ceil(contentBottom + DOCUMENT_BOTTOM_PADDING),
+        Math.ceil(contentBottom),
       );
 
       const displayHeight = Math.ceil(nextHeight * displayWidth / width);

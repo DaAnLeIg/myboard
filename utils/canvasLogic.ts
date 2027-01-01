@@ -12,7 +12,19 @@ export const SNAPSHOT_IMAGE_PROPS: string[] = [STORAGE_PATH_KEY, "crossOrigin"];
 const A4_WIDTH_MM = 210;
 const A5_HEIGHT_MM = 210;
 export const MIN_IMAGE_WIDTH_RATIO = 0.3;
-const IMAGE_GAP = 20;
+// Logical millimetres are relative to the 210 mm board, independent of CSS zoom.
+export function photoFrame(width:number){
+  const side=width*5/A4_WIDTH_MM;
+  return {side,vertical:2*side,inner:width-2*side};
+}
+
+// The generic right-hand growth gutter must not expand a fitted image after
+// each insertion. Recover its original sheet width even on a smaller viewer.
+// Allow for rounding of Fabric's serialized scale when a document reopens.
+export function fittedPhotoWidth(rect:{left:number;width:number}){
+  const sheet=Math.round(rect.left*A4_WIDTH_MM/5);
+  return sheet>0 && Math.abs(rect.width-photoFrame(sheet).inner)<0.5 ? sheet : null;
+}
 
 void (function registerImageStorageKey() {
   const C = fabric.FabricImage as unknown as { customProperties: string[] };
@@ -169,44 +181,28 @@ export async function insertImageFromFile(
     });
   }
 
-  let canvasWidth = imgCanvas.getWidth();
-  let canvasHeightCurrent = imgCanvas.getHeight();
-  if (canvasWidth <= 1 || canvasHeightCurrent <= 1) {
+  if (imgCanvas.getWidth() <= 1 || imgCanvas.getHeight() <= 1) {
     const measuredWidth = ctx.getBoardContainerWidth() || ctx.getFallbackCanvasWidth();
     const minHeight = getMinDocumentHeightForWidth(measuredWidth);
     imgCanvas.setDimensions({ width: measuredWidth, height: minHeight });
-    canvasWidth = imgCanvas.getWidth();
-    canvasHeightCurrent = imgCanvas.getHeight();
   }
 
   const image = await fabric.FabricImage.fromURL(source, storagePath ? { crossOrigin: "anonymous" } : {});
   if (storagePath) image.set({ [STORAGE_PATH_KEY]: storagePath, crossOrigin: "anonymous" });
-  const sourceWidth = image.width ?? canvasWidth;
-  const minImageWidth = MIN_IMAGE_WIDTH_RATIO * canvasWidth;
+  const frame=photoFrame(imgCanvas.getWidth());
+  image.scale(frame.inner / image.width);
 
-  const scaleDownToFit = Math.min(1, canvasWidth / sourceWidth);
-  const scaleUpToMinimum = minImageWidth / sourceWidth;
-  const nextScale = Math.max(scaleUpToMinimum, scaleDownToFit);
-  const scaledWidth = sourceWidth * nextScale;
-  image.scale(nextScale);
-
-  const previousInsertedImage = ctx.getLastInsertedImage();
-  const hasPreviousInsertedImage =
-    previousInsertedImage && imgCanvas.getObjects().includes(previousInsertedImage);
-  const previousBottom =
-    hasPreviousInsertedImage && previousInsertedImage
-      ? previousInsertedImage.getBoundingRect().top + previousInsertedImage.getBoundingRect().height
-      : imgCanvas
-          .getObjects()
-          .filter((obj): obj is fabric.FabricImage => obj instanceof fabric.FabricImage)
-          .reduce((maxBottom, imgObj) => {
-            const rect = imgObj.getBoundingRect();
-            return Math.max(maxBottom, rect.top + rect.height);
-          }, 0);
-  const nextTop = previousBottom > 0 ? previousBottom + IMAGE_GAP : 50;
+  // The active object or the last object in z-order is not necessarily the
+  // lowest image, particularly after undo, reordering or opening a saved board.
+  const previousBottom=imgCanvas.getObjects().reduce((bottom,obj)=>{
+    if(!(obj instanceof fabric.FabricImage)||!obj.visible)return bottom;
+    const rect=obj.getBoundingRect();
+    return Math.max(bottom,rect.top+rect.height);
+  },0);
+  const nextTop=previousBottom+frame.vertical;
 
   const clampImageScaleToBounds = () => {
-    const maxWidth = imgCanvas.getWidth();
+    const maxWidth = photoFrame(imgCanvas.getWidth()).inner;
     const minWidth = MIN_IMAGE_WIDTH_RATIO * maxWidth;
     const currentWidth = image.getScaledWidth();
     if (currentWidth > maxWidth) {
@@ -228,7 +224,7 @@ export async function insertImageFromFile(
   image.set({
     originX: "left",
     originY: "top",
-    left: (canvasWidth - scaledWidth) / 2,
+    left: frame.side,
     top: nextTop,
     selectable: true,
     evented: true,

@@ -137,6 +137,14 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    const stored=[...media.values()][0];expect(stored.bytes.length).toBeLessThanOrEqual(180*1024);
    const meta=await sharp(stored.bytes).metadata();expect(Math.max(meta.width??0,meta.height??0)).toBeLessThanOrEqual(1280);
    const photo=[...records.values()].find(r=>r.layer==="img")!;expect(photo.payload?.src).toBeUndefined();
+   // The first image leaves 5 mm on both sides and 10 mm above, at any zoom.
+   const boardAfterPhoto=await dimensions();
+   expect(boardAfterPhoto.logical).toBe(before.logical);
+   const logicalWidth=before.logical/(await owner.evaluate(()=>devicePixelRatio));
+   const left=Number(photo.payload?.left);
+   expect(left).toBeCloseTo(logicalWidth*5/210,2);
+   expect(Number(photo.payload?.top)).toBeCloseTo(logicalWidth*10/210,2);
+   expect(left+Number(meta.width)*Number(photo.payload?.scaleX)).toBeCloseTo(logicalWidth-left,1);
    const visiblePhoto=async(p:typeof viewer)=>p.locator("canvas.lower-canvas").first().evaluate(el=>{
     const c=el as HTMLCanvasElement,ctx=c.getContext("2d")!;const a=ctx.getImageData(0,0,c.width,c.height).data;
     for(let i=0;i<a.length;i+=4)if(a[i]>150&&a[i+1]<100&&a[i+2]<100&&a[i+3]>200)return true;return false;
@@ -152,7 +160,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     return [r,g,b,a].join(",");
    },{x,y});
    const at=async(page:typeof owner,x:number,y:number)=>{
-    // Inserting media grows the page by the right margin. Map the current backing store, not its initial width.
+    // Map the current backing store, including touch zoom.
     const pt=await page.locator("canvas.lower-canvas").first().evaluate((el,p)=>{
       const c=el as HTMLCanvasElement,r=c.getBoundingClientRect();
       return {x:r.x+p.x*r.width*devicePixelRatio/c.width,y:r.y+p.y*r.height*devicePixelRatio/c.height};
