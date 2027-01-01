@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
 import { createSecureRoomSync } from "../utils/secureRoomSync";
+import { ownerJournal } from "../utils/ownerJournal";
 import type { HistoryMutation } from "../utils/secureHistory";
 const secureRoomsEnabled = process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS === "1";
 const secureApi = createSecureRoomApi(supabase);
@@ -634,6 +635,7 @@ export function useRoomCollaboration({
     const liveChanges = new Set<string>();
     let active = true;
     const secureSync = secureRoomsEnabled ? createSecureRoomSync({room:roomId,api:secureApi,
+      ...(role==="owner"?{journal:ownerJournal(roomId,localStorage),onResumeRequired:()=>{if(active)window.dispatchEvent(new Event("myboard-resume-required"));}}:{}),
       apply:async object=>{
         if(!active)return;
         if(object.deleted){removeObjectByCollabId(object.layer,object.id,getCanvas,isApplyingRemoteRef);return;}
@@ -652,7 +654,8 @@ export function useRoomCollaboration({
       onError:()=>{if(active)window.dispatchEvent(new Event("myboard-secure-sync-error"));},
       onRole:next=>{if(active&&next!==role)window.dispatchEvent(new CustomEvent("myboard-room-role-changed",{detail:{room:roomId,role:next}}));}
     }):null;
-    if(secureSync)void secureSync.start();
+    const onResume=(event:Event)=>{if((event as CustomEvent).detail===roomId)void secureSync?.resume();};
+    if(secureSync){window.addEventListener("myboard-resume-room",onResume);void secureSync.start();}
     const onSecureHistory=(event:Event)=>{
       const detail=(event as CustomEvent<{room:string;changes:HistoryMutation[]}>).detail;
       if(!secureSync||!active||role==="viewer"||detail?.room!==roomId||!Array.isArray(detail.changes))return;
@@ -1178,6 +1181,7 @@ export function useRoomCollaboration({
     return () => {
       active = false;
       window.removeEventListener("myboard-secure-history",onSecureHistory);
+      window.removeEventListener("myboard-resume-room",onResume);
       secureSync?.stop();
       setPresence([]);
       setParticipants(0);

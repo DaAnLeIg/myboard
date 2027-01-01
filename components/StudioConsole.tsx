@@ -74,6 +74,9 @@ export type BoardExportFormat = "png" | "jpeg" | "pdf" | "pdf-a4" | "pdf-a3";
 
 type StudioConsoleProps = {
   roomRole:RoomRole;
+  canSaveCopy:boolean;
+  onAuthorizeCopy:()=>Promise<void>;
+  onWorkroomProjects?:()=>void;
   activeTool: Tool;
   pencilColor: string;
   pencilWidth: 1 | 3 | 5;
@@ -126,6 +129,9 @@ type StudioConsoleProps = {
 
 export default function StudioConsole({
   roomRole,
+  canSaveCopy,
+  onAuthorizeCopy,
+  onWorkroomProjects,
   activeTool,
   pencilColor,
   pencilWidth,
@@ -442,7 +448,7 @@ export default function StudioConsole({
   }, [saveNameOpen]);
 
   const handleMainSaveClick = () => {
-    if (roomRole!=="owner"||isSavingToDrawings) {
+    if (!canSaveCopy||isSavingToDrawings) {
       return;
     }
     setWorkName(defaultWorkName);
@@ -450,7 +456,7 @@ export default function StudioConsole({
   };
 
   const handleConfirmSave = () => {
-    if(roomRole!=="owner")return;
+    if(!canSaveCopy)return;
     const name = workName.trim() || defaultWorkName;
     setSaveNameOpen(false);
     void Promise.resolve(onSaveToDatabase(name));
@@ -462,6 +468,7 @@ export default function StudioConsole({
   const [fileAction,setFileAction]=useState<{format:DocumentFileFormat;mode:"download"|"share";file:File|null;busy:boolean;error:boolean}|null>(null);
   const fileRequest=useRef(0);
   const closeFileAction=()=>{fileRequest.current++;setFileAction(null);};
+  useEffect(()=>{if(!canSaveCopy){fileRequest.current++;setFileAction(null);}},[canSaveCopy]);
   const openFileAction=async(format:DocumentFileFormat,mode:"download"|"share")=>{
     const request=++fileRequest.current;setFileAction({format,mode,file:null,busy:true,error:false});
     try{const file=await onPrepareFile(format);if(fileRequest.current===request)setFileAction({format,mode,file,busy:false,error:false});}
@@ -1081,7 +1088,7 @@ export default function StudioConsole({
             <div className={cn("my-1 h-px shrink-0", navMoreDivider)} aria-hidden />
 
 
-            {roomRole==="owner"?<>
+            {canSaveCopy?<>
             <div className="relative w-full px-0.5" ref={saveGroupRef}>
               <button
                 type="button"
@@ -1197,11 +1204,12 @@ export default function StudioConsole({
                 <Download className="h-4 w-4 shrink-0" strokeWidth={ICON} aria-hidden />
                 <span>{t("project.export")}</span>
               </button>
-              <button type="button" role="menuitem" className={navMoreRow}
+              {roomRole==="owner"&&<button type="button" role="menuitem" className={navMoreRow}
                 onClick={() => { closeNavMore(); onImportProject(); }}>
                 <span>{t("project.import")}</span>
-              </button>
+              </button>}
             </div></>:<p className="px-2 py-2 text-xs opacity-75">{t("invite.ownerSave")}</p>}
+            {onWorkroomProjects&&<button type="button" role="menuitem" className={navMoreRow} onClick={()=>{closeNavMore();onWorkroomProjects();}}>{t("workroom.title")}</button>}
             {roomRole!=="viewer"&&<button type="button" role="menuitem" disabled={!canRedo} className={cn(navMoreRow,"disabled:opacity-40")} onClick={()=>{closeNavMore();onRedo();}}>{t("nav.redo")}</button>}
           </div>
         </div>
@@ -1209,7 +1217,7 @@ export default function StudioConsole({
 
       {sharePanelOpen&&<AppShareDialog dark={dark} ivory={ivory} onClose={()=>setSharePanelOpen(false)}/>}
 
-      {fileAction&&<FileActionDialog {...fileAction} onClose={closeFileAction} dark={dark} ivory={ivory}/>}
+      {fileAction&&canSaveCopy&&<FileActionDialog {...fileAction} onAuthorize={roomRole==="owner"?undefined:onAuthorizeCopy} onClose={closeFileAction} dark={dark} ivory={ivory}/>}
       <input
         ref={fileInputRef}
         type="file"

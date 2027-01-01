@@ -169,3 +169,42 @@ do $$begin
  if exists(select 1 from storage.objects where bucket_id='myboard-room-media') then raise exception 'Unauthenticated media read'; end if;
 end$$;
 reset role;
+
+\ir ../sql/staged_workroom.sql
+set role authenticated;
+do $$
+declare
+ owner_id constant uuid:='00000000-0000-4000-8000-000000000041';
+ guest_id constant uuid:='00000000-0000-4000-8000-000000000042';
+ outsider_id constant uuid:='00000000-0000-4000-8000-000000000043';
+ room uuid; e jsonb; pid uuid; obj uuid:=gen_random_uuid(); project jsonb;
+begin
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ room:=public.mb_create_room(); e:=public.mb_make_invite(room,'viewer');
+ if public.mb_workroom(room,'pulse')->>'ownerOnline'<>'true' then raise exception 'Owner presence missing';end if;
+ if public.mb_workroom(room,'copy_setting')<>'false'::jsonb then raise exception 'Copy enabled by default';end if;
+ perform set_config('request.jwt.claim.sub',guest_id::text,true);
+ perform public.mb_join_room(room,e->>'token');
+ if public.mb_workroom(room,'copy_permission')<>'false'::jsonb then raise exception 'Viewer copied without grant';end if;
+ begin perform public.mb_workroom(room,'set_copy','{"allowed":true}');raise exception 'Guest granted copy';exception when insufficient_privilege then null;end;
+ project:='{"format":"myboard","version":1,"name":"Proposal","snapshot":{"imgLayer":{"objects":[]},"textLayer":{"objects":[]},"drawLayer":{"objects":[{"type":"rect"}]}}}';
+ pid:=(public.mb_workroom(room,'submit',jsonb_build_object('project',project))#>>'{}')::uuid;
+ if public.mb_workroom(room,'view',jsonb_build_object('id',pid))<>project then raise exception 'Proposal not viewable';end if;
+ if jsonb_array_length(public.mb_read_room(room)->'objects')<>0 then raise exception 'Unapproved proposal merged';end if;
+ begin perform public.mb_workroom(room,'accept',jsonb_build_object('id',pid,'objects','[]'::jsonb));raise exception 'Guest accepted';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',outsider_id::text,true);
+ begin perform public.mb_workroom(room,'view',jsonb_build_object('id',pid));raise exception 'Outsider read';exception when insufficient_privilege then null;end;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform public.mb_workroom(room,'set_copy','{"allowed":true}');
+ perform public.mb_workroom(room,'accept',jsonb_build_object('id',pid,'objects',jsonb_build_array(jsonb_build_object('id',obj,'layer','draw','payload','{"type":"rect"}'::jsonb))));
+ if jsonb_array_length(public.mb_read_room(room)->'objects')<>1 then raise exception 'Owner merge missing';end if;
+ perform set_config('request.jwt.claim.sub',guest_id::text,true);
+ if public.mb_workroom(room,'copy_permission')<>'true'::jsonb then raise exception 'Copy grant missing';end if;
+ if jsonb_array_length(public.mb_read_room(room)->'objects')<>1 then raise exception 'Guest cannot see accepted file';end if;
+ perform set_config('request.jwt.claim.sub',owner_id::text,true);
+ perform public.mb_workroom(room,'set_copy','{"allowed":false}');
+ perform set_config('request.jwt.claim.sub',guest_id::text,true);
+ if public.mb_workroom(room,'copy_permission')<>'false'::jsonb then raise exception 'Copy grant not revoked';end if;
+ raise notice 'Private workroom checks passed';
+end$$;
+reset role;

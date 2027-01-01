@@ -530,6 +530,21 @@ const ENTRIES: Entry[] = [
 ];
 
 const EXTRA: Record<string, [string, string]> = {
+ "workroom.allowCopy":["Разрешить гостям сохранение и копирование","Allow guests to save and copy"],
+ "workroom.title":["Файлы для совместной работы","Shared work proposals"],
+ "workroom.submit":["Предложить файл","Present a file"],
+ "workroom.saved":["Сохранённые работы","Saved works"],
+ "workroom.view":["Показать","View"],
+ "workroom.discard":["Убрать","Remove"],
+ "workroom.accept":["Добавить в общую работу","Add to shared board"],
+ "workroom.confirmMerge":["Добавить содержимое ниже текущей работы?","Append the contents below the current work?"],
+ "workroom.submitted":["Файл доступен участникам для просмотра.","File is available for participants to view."],
+ "workroom.merged":["Файл добавлен в общую работу.","File added to the shared board."],
+ "workroom.failed":["Не удалось выполнить действие. Проверь соединение, формат и размер файла.","Action failed. Check your connection, file format and size."],
+ "workroom.resume":["Связь восстановлена или работа открыта повторно. Продолжить сессию?","Connection restored or work reopened. Continue the session?"],
+ "workroom.ownerAway":["Владелец вне сети. Сессия сохранена на сервере.","Owner is offline. The session is retained on the server."],
+ "workroom.continue":["Продолжить","Continue"],
+ "workroom.leave":["Выйти","Leave"],
   "invite.capacity": ["Лимит: 20 участников, включая владельца. Отзови неиспользуемое приглашение.", "Limit: 20 participants including the owner. Revoke an unused invitation."],
   "invite.allowEditing": ["Разрешить редактирование", "Allow editing"],
   "invite.viewOnly": ["Только просмотр", "View only"],

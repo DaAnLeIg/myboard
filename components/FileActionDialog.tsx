@@ -9,16 +9,17 @@ export const DOCUMENT_FILE_FORMATS:DocumentFileFormat[]=["png","jpeg","pdf","myb
 export const FORMAT_LABEL:Record<DocumentFileFormat,string>={png:"PNG",jpeg:"JPG",pdf:"PDF",myboard:".myboard"};
 const CLOUDS=[{name:"Google Drive",url:"https://drive.google.com/"},{name:"OneDrive",url:"https://onedrive.live.com/"},{name:"Dropbox",url:"https://www.dropbox.com/"}] as const;
 
-export function FileActionDialog({file,format,mode,busy,error,onClose,dark,ivory}:{file:File|null;format:DocumentFileFormat;mode:"download"|"share";busy:boolean;error:boolean;onClose:()=>void;dark:boolean;ivory:boolean}){
+export function FileActionDialog({file,format,mode,busy,error,onClose,dark,ivory,onAuthorize}:{file:File|null;format:DocumentFileFormat;mode:"download"|"share";busy:boolean;error:boolean;onClose:()=>void;dark:boolean;ivory:boolean;onAuthorize?:()=>Promise<void>}){
   const {t}=useLocale();
   const [provider,setProvider]=useState<string>(CLOUDS[0].name);
   const [notice,setNotice]=useState("");
   const [sending,setSending]=useState(false);
   const closeRef=useRef(onClose);closeRef.current=onClose;
   useEffect(()=>{const key=(e:KeyboardEvent)=>{if(e.key==="Escape")closeRef.current();};window.addEventListener("keydown",key);return()=>window.removeEventListener("keydown",key);},[]);
-  const download=()=>{
+  const download=async()=>{
     if(!file)return;
     try{
+      if(onAuthorize)await onAuthorize();
       const url=URL.createObjectURL(file),a=document.createElement("a");
       a.href=url;a.download=file.name;document.body.appendChild(a);a.click();a.remove();
       window.setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -31,6 +32,7 @@ export function FileActionDialog({file,format,mode,busy,error,onClose,dark,ivory
     try{
       if(!navigator.share||!navigator.canShare?.({files:[file]})){setNotice(t("file.shareUnavailable"));return;}
       setSending(true);
+      if(onAuthorize)await onAuthorize();
       // The file was generated before this click; retain transient user activation.
       await navigator.share({files:[file],title:file.name});
       setNotice(t("file.shareHandedOff"));
@@ -49,7 +51,7 @@ export function FileActionDialog({file,format,mode,busy,error,onClose,dark,ivory
       {busy?<p role="status" className="my-4 flex items-center gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin"/>{t("file.preparing")}</p>:error?<p role="alert" className="my-4 text-sm">{t("file.failed")}</p>:file&&<div className="mt-4 space-y-3">
         <p className="break-all text-xs opacity-70">{file.name} · {Math.max(1,Math.round(file.size/1024))} KB</p>
         {mode==="share"&&<button className={button} disabled={sending} onClick={()=>void systemShare()}><Share2 className="h-4 w-4"/>{t("file.send")}</button>}
-        <button className={button} onClick={download}><Download className="h-4 w-4"/>{t("file.device")}</button>
+        <button className={button} onClick={()=>void download()}><Download className="h-4 w-4"/>{t("file.device")}</button>
         {mode==="download"&&<fieldset className="space-y-2 rounded-lg border border-current/15 p-3">
           <legend className="flex items-center gap-1 px-1 text-sm font-medium"><Cloud className="h-4 w-4"/>{t("file.cloud")}</legend>
           <select aria-label={t("file.cloud")} value={provider} onChange={e=>setProvider(e.target.value)} className="w-full rounded border border-current/20 bg-transparent p-2 text-sm">{CLOUDS.map(c=><option className="text-black" key={c.name}>{c.name}</option>)}</select>

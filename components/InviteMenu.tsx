@@ -20,6 +20,8 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
   const [manualLink,setManualLink]=useState("");
   const [name,setName]=useState("");
   const [records,setRecords]=useState<Invitation[]>([]);
+  const [copySetting,setCopySetting]=useState<boolean|null>(null);
+  const [copyBusy,setCopyBusy]=useState(false);
   const [managing,setManaging]=useState<string|null>(null);
   const managingRef=useRef(false);
   const online=connectedInviteIds(presence);
@@ -48,6 +50,14 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
     window.addEventListener("storage",refresh);window.addEventListener("myboard-invites-changed",refresh);
     return()=>{window.removeEventListener("storage",refresh);window.removeEventListener("myboard-invites-changed",refresh);};
   },[room,role,presence,open,t]);
+  useEffect(()=>{
+    if(!secureEnabled||role!=="owner"||!open)return;
+    let active=true;void secureApi.workroom(room,"copy_setting").then(v=>{if(active&&typeof v==="boolean")setCopySetting(v);}).catch(()=>{if(active)setCopySetting(null);});
+    return()=>{active=false;};
+  },[room,role,open]);
+  const toggleCopy=async()=>{if(copyBusy||copySetting===null)return;setCopyBusy(true);try{
+    const next=!copySetting;const outcome=await secureApi.workroom(room,"set_copy",{allowed:next});if(outcome!==next)throw Error();setCopySetting(next);
+  }catch{setMessage(t("invite.manageFailed"));}finally{setCopyBusy(false);}};
   const invite=async()=>{
     const prior=readInvitations(room,localStorage);
     if(secureEnabled){
@@ -104,6 +114,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory}:{children:Re
     <PopoverContent align={isUiRtl?"start":"end"} side="bottom" collisionPadding={8} className={cn("z-[150] w-[min(540px,calc(100vw-16px))] max-h-[72dvh] overflow-auto rounded-xl p-2.5 sm:p-3",dark&&"border-zinc-600 bg-zinc-900 text-zinc-100",ivory&&"border-stone-300 bg-[#f5f1e6] text-stone-900")}>
       <div className="mb-2 text-xs opacity-75">{t("invite.role."+role)} · {t("invite.ownerSave")}</div>
       {role==="owner"?<>
+        {secureEnabled&&<label className="mb-2 flex items-center gap-2 rounded border border-current/20 p-2 text-xs"><input type="checkbox" checked={copySetting===true} disabled={copyBusy||copySetting===null} onChange={()=>void toggleCopy()}/>{t("workroom.allowCopy")}</label>}
         <div className="grid grid-cols-2 gap-2 sm:gap-3">
           <section className="min-w-0" aria-label={t("invite.title")}>
             <h3 className="mb-2 flex items-center gap-1 text-sm font-semibold"><UserPlus className="h-4 w-4 shrink-0"/>{t("invite.title")}</h3>

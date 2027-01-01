@@ -43,6 +43,16 @@ describe("secure board synchronization",()=>{
    expect(f.api.writeObject).toHaveBeenCalledTimes(1);
   }finally{f.sync.stop();}
  });
+ it("keeps owner edits in a journal until acknowledged and replays after reload",async()=>{
+  const f=fixture();f.api.readRoom.mockResolvedValue({role:"owner",objects:[]});
+  let saved: {id:string;layer:"img"|"draw"|"text";payload:Record<string,unknown>|null;deleted:boolean;base:number}[]=[];const journal={load:()=>saved,save:(items:typeof saved)=>{saved=items;}};
+  const onResumeRequired=vi.fn();const sync=createSecureRoomSync({room:id,api:f.api,apply:f.apply,onDenied:f.onDenied,onError:f.onError,journal,onResumeRequired});
+  await sync.start();f.api.writeObject.mockRejectedValueOnce(new Error("offline"));
+  sync.change({id:other,layer:"draw",payload:{x:1},deleted:false});expect(saved).toHaveLength(1);await sync.flush();expect(saved).toHaveLength(1);sync.stop();
+  const resumed=createSecureRoomSync({room:id,api:f.api,apply:f.apply,onDenied:f.onDenied,onError:f.onError,journal,onResumeRequired});try{
+   await resumed.start();expect(onResumeRequired).toHaveBeenCalled();await resumed.flush();expect(saved).toHaveLength(1);await resumed.resume();expect(saved).toHaveLength(0);
+  }finally{resumed.stop();}
+ });
  it("applies only new snapshots and surfaces stale revisions",async()=>{
   const f=fixture();try{
    const o={id:other,layer:"draw" as const,payload:{value:1},revision:3,deleted:false};

@@ -25,6 +25,8 @@ import { makeShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import { ShapeHandles } from "./ShapeHandles";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
+import { useWorkroom } from "../hooks/useWorkroom";
+import { WorkroomProjects } from "./WorkroomProjects";
 import { restoreDeviceBoard } from "../utils/secureBoardRestore";
 import { secureHistoryTransition } from "../utils/secureHistory";
 import { supabase } from "../utils/supabaseClient";
@@ -250,6 +252,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   const drawingIdToLoad = isOwner ? selectedDrawingId ?? idFromUrl ?? null : null;
   // The URL's room and saved drawing have separate identities; no global "default".
   const localSnapshotId = `draft:${collabRoomId}`;
+  const workroom=useWorkroom(collabRoomId,roomRole,secureEnabled);
+  const [projectsOpen,setProjectsOpen]=useState(false);
+  const canSaveCopy=isOwner||(secureEnabled&&workroom.copyAllowed);
+  const verifyCopy=async()=>{if(!isOwner&&(!secureEnabled||await secureApi.workroom(collabRoomId,"copy_permission")!==true))throw Error("Copy not permitted");};
 
   useEffect(() => {
     const check = () => setIsMobileViewport(window.matchMedia("(max-width: 639px), (hover: none) and (pointer: coarse)").matches);
@@ -403,7 +409,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   const saveDraftSnapshot=useCallback(async()=>{
     if(!isOwner||isLoadingDrawingRef.current)return;
     const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
-    if(!img||!text||!draw||![img,text,draw].some(c=>c.getObjects().length))return;
+    if(!img||!text||!draw)return;
     try{await persistSnapshotLocally(snapshotFromCanvases(img,text,draw));}
     catch(e){console.warn("Local draft autosave failed",e);bumpNetworkError();}
   },[isOwner,persistSnapshotLocally,snapshotFromCanvases,bumpNetworkError]);
@@ -889,7 +895,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
           console.warn("Autosave failed; local copy retained if available", e);
           bumpNetworkError();
         }
-      }, SAVE_DEBOUNCE_MS);
+      }, secureEnabled?100:SAVE_DEBOUNCE_MS);
     };
     requestSaveRef.current = queueSaveDocument;
 
@@ -1489,8 +1495,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         void persistSnapshotLocally(snapshotFromCanvases(img, text, draw), { pendingSync: true }).catch(console.warn);
       }
     };
+    const visibility=()=>{if(document.visibilityState==="hidden")onPageHide();};
     window.addEventListener("pagehide", onPageHide);
-    return () => window.removeEventListener("pagehide", onPageHide);
+    window.addEventListener("offline",onPageHide);
+    document.addEventListener("visibilitychange",visibility);
+    return () => {window.removeEventListener("pagehide", onPageHide);window.removeEventListener("offline",onPageHide);document.removeEventListener("visibilitychange",visibility);};
   }, [saveDraftSnapshot, persistSnapshotLocally, snapshotFromCanvases]);
 
   useEffect(() => {
@@ -1663,17 +1672,21 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   };
 
   const saveToDevice=async(name:string)=>{
-    if(!isOwner)return;
+    if(!canSaveCopy)return;
     const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
     if(!img||!text||!draw||isLoadingDrawingRef.current){window.alert(t("file.failed"));return;}
     const title=name.trim()||"MyBoard";
     setIsSavingToDrawings(true);
     try{
+      await verifyCopy();
       clearTextEditingVisuals();
-      const snapshot=embedImages(snapshotFromCanvases(img,text,draw),true);
-      await putLocalCanvasSnapshot(localSnapshotId,snapshot,false,title,secureEnabled);
-      setDefaultWorkName(title);
-      await upsertProjectLocal({id:localSnapshotId,name:title,updated_at:snapshot.savedAt}).catch(console.warn);
+      const source=embedImages(snapshotFromCanvases(img,text,draw),true);
+      const snapshot=isOwner?source:freshBoardIdentity(source,()=>crypto.randomUUID());
+      const id=isOwner?localSnapshotId:"draft:"+crypto.randomUUID();
+      if(!isOwner)for(const o of projectObjects(snapshot.imgLayer)){delete o.mbStoragePath;delete o.crossOrigin;}
+      await putLocalCanvasSnapshot(id,snapshot,false,title,isOwner&&secureEnabled);
+      if(isOwner)setDefaultWorkName(title);
+      await upsertProjectLocal({id,name:title,updated_at:snapshot.savedAt}).catch(console.warn);
       requestSavedWorksRefresh();
       setSaveSuccessTick(n=>n+1);
     }catch(e){console.warn("Local save failed",e);bumpNetworkError();window.alert(t("file.saveFailed"));}
@@ -1709,7 +1722,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   };
 
   const prepareDocumentFile=async(format:DocumentFileFormat):Promise<File>=>{
-    if(!isOwner||isLoadingDrawingRef.current)throw Error("Document unavailable");
+    if(!canSaveCopy||isLoadingDrawingRef.current)throw Error("Document unavailable");
+    await verifyCopy();
     clearTextEditingVisuals();
     const name=(defaultWorkName.trim()||"MyBoard").replace(/[\\/:*?"<>|]/g,"_").slice(0,120);
     if(format==="myboard"){
@@ -1839,6 +1853,9 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     >
       <StudioConsole
         roomRole={roomRole}
+        canSaveCopy={canSaveCopy}
+        onAuthorizeCopy={verifyCopy}
+        onWorkroomProjects={secureEnabled?()=>setProjectsOpen(true):undefined}
         activeTool={activeTool}
         pencilColor={pencilColor}
         pencilWidth={pencilWidth}
@@ -1941,6 +1958,11 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         onFileChange={onFileSelected}
       />
 
+      {secureEnabled&&projectsOpen&&<WorkroomProjects room={collabRoomId} role={roomRole} onClose={()=>setProjectsOpen(false)} boardWidth={()=>drawCanvasRef.current?.getWidth()??640} offsetY={()=>Math.ceil(Math.max(0,...[imgCanvasRef.current,textCanvasRef.current,drawCanvasRef.current].flatMap(c=>c?.getObjects().map(o=>{const b=o.getBoundingRect();return b.top+b.height;})??[])))+20}/>}
+      {secureEnabled&&(workroom.resume||workroom.ownerAway)&&<div role="status" className="fixed bottom-3 left-1/2 z-[170] w-[min(92vw,440px)] -translate-x-1/2 rounded-lg border bg-white text-zinc-900 dark:bg-zinc-900 dark:text-zinc-100 p-3 shadow-lg text-sm">
+        <p>{t(workroom.resume?"workroom.resume":"workroom.ownerAway")}</p>
+        {workroom.resume&&<div className="mt-2 flex gap-2"><button type="button" disabled={!workroom.connected} className="rounded border px-3 py-1 disabled:opacity-50" onClick={workroom.continueSession}>{t("workroom.continue")}</button><button type="button" className="rounded border px-3 py-1" onClick={()=>window.location.assign("/")}>{t("workroom.leave")}</button></div>}
+      </div>}
       <input ref={pdfInputRef} type="file" accept=".pdf,application/pdf" onChange={onPdfSelected} className="hidden" />
       <input ref={projectInputRef} type="file" accept=".myboard,application/json" onChange={importPortableProject} className="hidden" />
       <div

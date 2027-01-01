@@ -85,6 +85,9 @@ export function createSecureRoomApi(client:SupabaseClient) {
     return data;
   }
   return {
+    async workroom(room:string,action:string,data:Record<string,unknown>={}):Promise<unknown>{
+      return rpc("mb_workroom",{p_room:id(room),p_action:action,p_data:data});
+    },
     /** Read actual user-specific bytes through RLS. Never return public or
      * signed URLs; callers may use a short-lived object URL and revoke it. */
     async downloadMedia(room:string,path:string):Promise<Blob>{
