@@ -107,8 +107,8 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    const participants=(p:typeof owner)=>p.getByRole("button",{name:/Users online: /}).filter({visible:true}).first();
    await participants(owner).click();
    const grant=owner.getByRole("checkbox",{name:"Allow guests to save and copy"});
-   await expect(grant).toBeEnabled();await grant.check();
-   await expect.poll(()=>copyAllowed).toBe(true);
+   await expect(grant).toBeEnabled();await grant.click();
+   await expect.poll(()=>copyAllowed).toBe(true);await expect(grant).toBeChecked();
    await participants(owner).click();
    const more=viewer.getByRole("button",{name:"More: share, privacy, save, download"}).filter({visible:true}).first();
    await more.click();await expect(viewer.getByRole("button",{name:"Save a personal copy"})).toBeVisible({timeout:10000});
@@ -123,7 +123,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    await expect.poll(()=>accepted).toBe(true);
    await expect(owner.getByText("File added to the shared board.")).toBeVisible();
    await owner.getByRole("button",{name:"Close",exact:true}).click();
-   await participants(owner).click();await expect(owner.getByRole("checkbox",{name:"Allow guests to save and copy"})).toBeChecked();await owner.getByRole("checkbox",{name:"Allow guests to save and copy"}).uncheck();
+   await participants(owner).click();await expect(owner.getByRole("checkbox",{name:"Allow guests to save and copy"})).toBeChecked();await owner.getByRole("checkbox",{name:"Allow guests to save and copy"}).click();
    await expect.poll(()=>copyAllowed).toBe(false);
    const editor=await client("editor");
    await editor.goto("/room/"+room+"#inviteToken="+editSecret);
