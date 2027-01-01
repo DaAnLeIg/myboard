@@ -75,7 +75,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     }
     return denial();
    });
-   const page=await ctx.newPage();return page;
+   const page=await ctx.newPage();page.setDefaultTimeout(10000);page.on("pageerror",e=>console.error(who,e.message));return page;
   }
   try{
    const owner=await client("owner");
@@ -116,7 +116,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     for(let k=0;k<pixels.length;k+=4)if(pixels[k+3]>100&&pixels[k]<100&&pixels[k+1]<100&&pixels[k+2]<100)return true;
     return false;
    });
-   await owner.reload();await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
    await expect.poll(()=>visibleText(owner)).toBe(true);
    const viewer=await client("viewer");
    await viewer.goto("/room/"+room+"#inviteToken="+secret);
@@ -153,18 +153,18 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    };
    await expect.poll(()=>alpha(owner,180,200)).toBeGreaterThan(200);
    await owner.getByRole("button",{name:"Eraser",exact:true}).click();
-   await at(owner,180,200);
+   console.log('Tap eraser');await at(owner,180,200);
    await expect.poll(()=>typeof records.get(photo.id)?.payload?.mbEraseMask).toBe("string");
    await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
    await expect.poll(()=>alpha(viewer,180,200)).toBeLessThan(30);
    expect(await alpha(owner,220,200)).toBeGreaterThan(200);
    expect(await alpha(viewer,220,200)).toBeGreaterThan(200);
-   await owner.reload();await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
    await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
    await expect.poll(()=>alpha(owner,220,200)).toBeGreaterThan(200);
    // The separate trash tool removes the entire image on contact.
    await owner.getByRole("button",{name:"Image remove mode",exact:true}).click();
-   await at(owner,220,200);
+   console.log('Tap trash');await at(owner,220,200);
    await expect.poll(()=>records.get(photo.id)?.deleted).toBe(true);
    await expect.poll(()=>visiblePhoto(viewer)).toBe(false);
    await owner.getByRole("button",{name:"Image remove mode",exact:true}).click();
@@ -173,7 +173,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    expect(await viewer.evaluate(async()=>{const dbs=await indexedDB.databases();return dbs.some(d=>d.name==="myboard-local");})).toBe(false);
    // Owner grants copy without giving the viewer editing rights.
    const participants=(p:typeof owner)=>p.getByRole("button",{name:/Users online: /}).filter({visible:true}).first();
-   await participants(owner).click();
+   console.log('Checking participant permissions');await participants(owner).click();
    const grant=owner.getByRole("checkbox",{name:"Allow guests to save and copy"});
    await expect(grant).toBeEnabled();await grant.click();
    await expect.poll(()=>copyAllowed).toBe(true);await expect(grant).toBeChecked();
