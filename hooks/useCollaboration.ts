@@ -810,7 +810,8 @@ export function useRoomCollaboration({
     };
 
     const sendC = (cursorPayload: CursorPayload) => {
-      if (roomFullRef.current) {
+      // A private cursor must travel only over an established private channel, never HTTP fallback.
+      if (roomFullRef.current || (secureSync && channel.state !== "joined")) {
         return;
       }
       void channel
@@ -1077,7 +1078,7 @@ export function useRoomCollaboration({
     };
 
     const onPointer = (ev: PointerEvent) => {
-      if (isRestoringRef.current || roomFullRef.current) {
+      if (isRestoringRef.current || roomFullRef.current || boardContainerRef.current?.dataset.myboardPinching==="true") {
         return;
       }
       if (performance.now() - lastCursorAtRef.current < CURSOR_THROTTLE_MS) {
