@@ -176,7 +176,7 @@ test("participant counter offers invitation channels and separates viewer, edito
   await dialog.getByRole("region",{name:"Invite users",exact:true}).getByRole("button",{name:"Copy link",exact:true}).click();
   const viewerUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
   expect(viewerUrl).toMatch(/\/room\/[\da-f-]+\?access=viewer&invite=[\da-f-]+$/);
-  await expect(dialog.getByTestId("invited-user").filter({hasText:"Viewer QA"})).toHaveAttribute("data-invite-status","pending");
+  await expect(dialog.getByTestId("pending-link").filter({hasText:"Viewer QA"})).toHaveAttribute("data-invite-status","pending");
   await dialog.getByRole("button",{name:"WhatsApp",exact:true}).click();
   expect(await page.evaluate(()=>sessionStorage.getItem("qa-open"))).toContain("https://wa.me/?text=");
   await dialog.getByRole("radio",{name:"Can edit"}).check();
@@ -184,7 +184,8 @@ test("participant counter offers invitation channels and separates viewer, edito
   const editorUrl=await page.evaluate(()=>sessionStorage.getItem("qa-invite"));
   expect(editorUrl).toMatch(/\?access=editor&invite=[\da-f-]+$/);
   expect(new URL(editorUrl!).searchParams.get("invite")).not.toBe(new URL(viewerUrl!).searchParams.get("invite"));
-  await expect(dialog.getByTestId("invited-user")).toHaveCount(3);
+  await expect(dialog.getByTestId("pending-link")).toHaveCount(3);
+  await expect(dialog.getByTestId("invited-user")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button",{name:"More: share, privacy, save, download"}).click();
   await expect(page.getByRole("button",{name:"Save to app library: set title"})).toBeVisible();

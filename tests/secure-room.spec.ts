@@ -117,6 +117,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     return false;
    });
    console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   await owner.getByRole("button",{name:"Continue",exact:true}).click();
    await expect.poll(()=>visibleText(owner)).toBe(true);
    const viewer=await client("viewer");
    await viewer.goto("/room/"+room+"#inviteToken="+secret);
@@ -160,6 +161,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    expect(await alpha(owner,220,200)).toBeGreaterThan(200);
    expect(await alpha(viewer,220,200)).toBeGreaterThan(200);
    console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
+   await owner.getByRole("button",{name:"Continue",exact:true}).click();
    await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
    await expect.poll(()=>alpha(owner,220,200)).toBeGreaterThan(200);
    // The separate trash tool removes the entire image on contact.
@@ -174,6 +176,19 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    // Owner grants copy without giving the viewer editing rights.
    const participants=(p:typeof owner)=>p.getByRole("button",{name:/Users online: /}).filter({visible:true}).first();
    console.log('Checking participant permissions');await participants(owner).click();
+   // Intercept both external composers. No real messages leave the test context.
+   await owner.context().route(/^https:\/\/(www\.facebook\.com|mail\.google\.com)\//,route=>route.fulfill({status:200,contentType:"text/html",body:"<title>Mock composer</title>"}));
+   for(const channel of ["Facebook","Email"]){
+     const popup=owner.waitForEvent("popup");
+     await owner.getByRole("button",{name:channel,exact:true}).click();
+     const compose=await popup;
+     await expect(compose).toHaveURL(channel==="Facebook"?/^https:\/\/www\.facebook\.com\/messages\/new\//:/^https:\/\/mail\.google\.com\/mail\//);
+     if(channel==="Email")expect(new URL(compose.url()).searchParams.get("body")).toContain("#inviteToken="+secret);
+     else expect(compose.url()).not.toContain(secret);
+     await expect(owner.getByTestId("invited-user")).toHaveCount(0);
+     await expect(owner.getByTestId("invite-compose")).toBeVisible();
+     await compose.close();
+   }
    const grant=owner.getByRole("checkbox",{name:"Allow guests to save and copy"});
    await expect(grant).toBeEnabled();await grant.click();
    await expect.poll(()=>copyAllowed).toBe(true);await expect(grant).toBeChecked();
