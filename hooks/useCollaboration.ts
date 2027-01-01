@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from "uuid";
 import { supabase } from "../utils/supabaseClient";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
 import { createSecureRoomSync } from "../utils/secureRoomSync";
+import type { HistoryMutation } from "../utils/secureHistory";
 const secureRoomsEnabled = process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS === "1";
 const secureApi = createSecureRoomApi(supabase);
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
@@ -652,6 +653,13 @@ export function useRoomCollaboration({
       onRole:next=>{if(active&&next!==role)window.dispatchEvent(new CustomEvent("myboard-room-role-changed",{detail:{room:roomId,role:next}}));}
     }):null;
     if(secureSync)void secureSync.start();
+    const onSecureHistory=(event:Event)=>{
+      const detail=(event as CustomEvent<{room:string;changes:HistoryMutation[]}>).detail;
+      if(!secureSync||!active||role==="viewer"||detail?.room!==roomId||!Array.isArray(detail.changes))return;
+      for(const change of detail.changes)secureSync.change(change);
+      void secureSync.flush();
+    };
+    if(secureSync)window.addEventListener("myboard-secure-history",onSecureHistory);
     const onObjectAdd = (message: { payload?: ObjectAddPayload }) => {
       if(secureSync)return; // Board data is accepted only from the server snapshot.
       const p = unpackPayload<ObjectAddPayload>(message.payload);
@@ -1168,6 +1176,7 @@ export function useRoomCollaboration({
 
     return () => {
       active = false;
+      window.removeEventListener("myboard-secure-history",onSecureHistory);
       secureSync?.stop();
       setPresence([]);
       setParticipants(0);
