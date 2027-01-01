@@ -5,7 +5,7 @@ export type SecureRoomRole = "owner" | "editor" | "viewer";
 export type SecureGuestRole = Exclude<SecureRoomRole, "owner">;
 export type SecureLayer = "img" | "text" | "draw";
 export type RoomObject = { id:string; layer:SecureLayer; payload:Record<string,unknown>|null; revision:number; deleted:boolean };
-export type RoomSnapshot = { role:SecureRoomRole; objects:RoomObject[] };
+export type RoomSnapshot = { role:SecureRoomRole; objects:RoomObject[]; inviteId?:string };
 export type RoomInvite = { inviteId:string; role:SecureGuestRole; joined:boolean; revokedAt:string|null; createdAt:string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[0-9a-f]{64}$/i;
@@ -130,7 +130,7 @@ export function createSecureRoomApi(client:SupabaseClient) {
         if(o.deleted&&o.payload!==null)throw new Error("Invalid deleted object");
         return {id:o.id,layer:o.layer,revision:o.revision,deleted:o.deleted,payload:o.deleted?null:record(o.payload)};
       });
-      return {role:v.role,objects};
+      return {role:v.role,objects,...(validId(v.inviteId)?{inviteId:v.inviteId}:{})};
     },
     async listInvites(room:string):Promise<RoomInvite[]>{
       const v=await rpc("mb_list_invites",{p_room:id(room)});
