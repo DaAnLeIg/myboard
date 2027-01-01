@@ -1,7 +1,7 @@
 name: MyBoard private browser QA
 on:
   push:
-    branches: [MyBoard-secure-rooms]
+    branches: [MyBoard-secure-rooms, MyBoard-mobile-zoom]
 permissions:
   contents: read
 jobs:
