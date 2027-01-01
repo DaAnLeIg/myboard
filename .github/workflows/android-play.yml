@@ -1,0 +1,54 @@
+name: Android MyBoard Play candidate
+on:
+  push:
+    branches: [MyBoard-android]
+    paths: ['android/release/**', '.github/workflows/android-play.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Build, validate and generate universal install test
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$ANDROID_HOME"
+          platform="$sdk/platforms/android-36/android.jar"
+          if [ ! -f "$platform" ]; then "$sdk/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-36'; fi
+          tools="$(find "$sdk/build-tools" -maxdepth 1 -type d -name '[0-9]*' | sort -V | tail -1)"
+          mkdir -p build/play/{gen,classes,base/dex,base/manifest,res/drawable}
+          cp public/icon-512.png build/play/res/drawable/myboard_icon.png
+          cd build/play
+          curl -fsSL --retry 3 https://github.com/google/bundletool/releases/download/1.18.2/bundletool-all-1.18.2.jar -o bundletool.jar
+          "$tools/aapt2" compile --dir res -o resources.zip
+          "$tools/aapt2" link --proto-format -I "$platform" --manifest ../../android/release/AndroidManifest.xml --java gen --min-sdk-version 26 --target-sdk-version 36 --version-code 1 --version-name 1.0.0 -o app.zip resources.zip
+          unzip -q app.zip -d base
+          mv base/AndroidManifest.xml base/manifest/
+          find ../../android/release/src gen -name '*.java' -print0 | xargs -0 javac --release 8 -classpath "$platform" -d classes
+          jar cf classes.jar -C classes .
+          "$tools/d8" --lib "$platform" --min-api 26 --output base/dex classes.jar
+          (cd base && zip -qr ../base.zip .)
+          java -jar bundletool.jar build-bundle --modules=base.zip --output=MyBoard-unsigned.aab
+          java -jar bundletool.jar validate --bundle=MyBoard-unsigned.aab
+          java -jar bundletool.jar dump manifest --bundle=MyBoard-unsigned.aab
+          java -jar bundletool.jar build-apks --bundle=MyBoard-unsigned.aab --output=test.apks --mode=universal
+          unzip -q test.apks universal.apk
+          "$tools/apksigner" verify --verbose universal.apk
+          "$tools/aapt2" dump badging universal.apk | head -20 || true
+          sha256sum MyBoard-unsigned.aab universal.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MyBoard-play-candidate
+          path: |
+            build/play/MyBoard-unsigned.aab
+            build/play/universal.apk
+          retention-days: 2
+          if-no-files-found: error
