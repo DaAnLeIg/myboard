@@ -1,7 +1,7 @@
 name: MyBoard quality
 on:
   push:
-    branches: [MyBoard, MyBoard-secure-rooms]
+    branches: [MyBoard, MyBoard-secure-rooms, MyBoard-mobile-zoom]
   pull_request:
     branches: [MyBoard]
 permissions:
