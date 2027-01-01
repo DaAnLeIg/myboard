@@ -143,27 +143,30 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    });
    await expect.poll(()=>visiblePhoto(owner)).toBe(true);
    await expect.poll(()=>visiblePhoto(viewer),{timeout:15000}).toBe(true);expect(viewerDownloads).toBe(2);
-   // A partial erasure is transparent on the photo layer and is replicated, without deleting the photo.
-   const alpha=async(page:typeof owner,x:number,y:number)=>page.locator("canvas.lower-canvas").first().evaluate((el,point)=>{
+   // A partial erasure reveals the white canvas below the red photo and is replicated, without deleting the photo.
+   const photoPixel=async(page:typeof owner,x:number,y:number)=>page.locator("canvas.lower-canvas").first().evaluate((el,point)=>{
     const c=el as HTMLCanvasElement;const dpr=devicePixelRatio;
-    return c.getContext("2d")!.getImageData(Math.round(point.x*dpr),Math.round(point.y*dpr),1,1).data[3];
+    const [r,g,b,a]=c.getContext("2d")!.getImageData(Math.round(point.x*dpr),Math.round(point.y*dpr),1,1).data;
+    if(a>240&&r>235&&g>235&&b>235)return "paper";
+    if(a>240&&r>120&&g<115&&b<115&&r-g>55)return "red";
+    return [r,g,b,a].join(",");
    },{x,y});
    const at=async(page:typeof owner,x:number,y:number)=>{
     const r=await page.locator("canvas.lower-canvas").first().boundingBox();if(!r)throw Error("Missing board");
     await page.touchscreen.tap(r.x+x*r.width/640,r.y+y*r.width/640);
    };
-   await expect.poll(()=>alpha(owner,180,200)).toBeGreaterThan(200);
+   await expect.poll(()=>photoPixel(owner,180,200)).toBe("red");
    await owner.getByRole("button",{name:"Eraser",exact:true}).click();
    console.log('Tap eraser');await at(owner,180,200);
    await expect.poll(()=>typeof records.get(photo.id)?.payload?.mbEraseMask).toBe("string");
-   await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
-   await expect.poll(()=>alpha(viewer,180,200)).toBeLessThan(30);
-   expect(await alpha(owner,220,200)).toBeGreaterThan(200);
-   expect(await alpha(viewer,220,200)).toBeGreaterThan(200);
+   await expect.poll(()=>photoPixel(owner,180,200)).toBe("paper");
+   await expect.poll(()=>photoPixel(viewer,180,200)).toBe("paper");
+   expect(await photoPixel(owner,220,200)).toBe("red");
+   expect(await photoPixel(viewer,220,200)).toBe("red");
    console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
    await owner.getByRole("button",{name:"Continue",exact:true}).click();
-   await expect.poll(()=>alpha(owner,180,200)).toBeLessThan(30);
-   await expect.poll(()=>alpha(owner,220,200)).toBeGreaterThan(200);
+   await expect.poll(()=>photoPixel(owner,180,200)).toBe("paper");
+   await expect.poll(()=>photoPixel(owner,220,200)).toBe("red");
    // The separate trash tool removes the entire image on contact.
    await owner.getByRole("button",{name:"Image remove mode",exact:true}).click();
    console.log('Tap trash');await at(owner,220,200);
