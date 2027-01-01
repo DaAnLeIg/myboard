@@ -23,7 +23,7 @@ export async function readProposalFile(file:File){
 }
 export async function acceptProject(api:Api,room:string,proposal:string,raw:unknown,offsetY:number,boardWidth:number){
  const {snapshot}=validatePortableBoard(raw);
- const factor=Math.min(1,Math.max(1,boardWidth-20)/snapshot.canvasWidth);
+ const factor=Math.min(1,Math.max(1,boardWidth-20)/(snapshot.canvasWidth??640));
  if((offsetY+snapshot.canvasHeight*factor)*boardWidth>16_000_000)throw Error("Merged board exceeds safe size");
  const fresh=freshBoardIdentity(snapshot,()=>crypto.randomUUID());
  const objects:{id:string;layer:SecureLayer;payload:Record<string,unknown>}[]=[];

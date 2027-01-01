@@ -8,10 +8,10 @@ type Options={room:string;api:Api;apply:(object:RoomObject)=>Promise<void>|void;
 const denied=(error:unknown)=>typeof error==="object"&&error!==null&&"code" in error&&error.code==="42501";
 const permanent=(error:unknown)=>typeof error==="object"&&error!==null&&"code" in error&&["22023","40001","23514","23505"].includes(String(error.code));
 export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole,journal,onResumeRequired}:Options){
- const applied=new Map<string,number>(),pending=new Map<string,Pending>();
+ const applied=new Map<string,number>(),pending=new Map<string,Pending>(),recoveredIds=new Set<string>();
  let closed=false,ready=false,role:RoomSnapshot["role"]="viewer",paused=false;
  let tail=Promise.resolve(),timer:ReturnType<typeof setTimeout>|undefined,poll:ReturnType<typeof setInterval>|undefined;
- if(journal)try{for(const item of journal.load())pending.set(item.id,{...item,base:0});paused=pending.size>0;}catch(e){onError(e);}
+ if(journal)try{for(const item of journal.load()){pending.set(item.id,{...item,base:0});recoveredIds.add(item.id);}paused=pending.size>0;}catch(e){onError(e);}
  function persist(){if(journal)try{journal.save([...pending.values()]);}catch(e){onError(e);}}
  function pause(){if(journal&&pending.size&&!paused){paused=true;onResumeRequired?.();}}
  function stop(){closed=true;clearTimeout(timer);clearInterval(poll);}
@@ -40,7 +40,7 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole,jou
     const newer=pending.get(object.id);
     if(newer===object)pending.delete(object.id);
     else if(newer)pending.set(object.id,{...newer,base:revision});
-    if(journal){applied.delete(object.id);}else applied.set(object.id,revision);
+    if(recoveredIds.delete(object.id))applied.delete(object.id);else applied.set(object.id,revision);
     persist();
    }catch(error){
     if(denied(error)){

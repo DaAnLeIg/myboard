@@ -1015,6 +1015,7 @@ export function useRoomCollaboration({
       if (!isFabricTextType(t.type as string | undefined)) {
         return;
       }
+      if(secureSync&&role==="owner"){sendTextUpsert(t);return;}
       if (textModTimer.current) {
         clearTimeout(textModTimer.current);
       }
@@ -1055,6 +1056,7 @@ export function useRoomCollaboration({
       if (!isFabricImageType(t.type)) {
         return;
       }
+      if(secureSync&&role==="owner"){sendImageUpsert(t);return;}
       if (imgModTimer.current) {
         clearTimeout(imgModTimer.current);
       }
