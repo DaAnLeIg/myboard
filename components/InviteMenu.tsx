@@ -111,6 +111,19 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
     const chat=channel==="facebook"||channel==="instagram";
     // Reserve the browsing context synchronously, before waiting for the room RPC.
     let tab:Window|null=null;
+    let copied:Promise<boolean>|null=null;
+    let resolveLink:((value:string|null)=>void)|undefined;
+    // Start the clipboard request while the board still has focus. Only supply
+    // the invitation after the popup and server have both succeeded.
+    if(channel==="facebook"&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
+      const link=new Promise<string|null>(resolve=>{resolveLink=resolve;});
+      const data=link.then(url=>{
+        if(!url)throw new Error("Invitation cancelled");
+        return new Blob([url],{type:"text/plain"});
+      });
+      void data.catch(()=>{}); // Clipboard access may fail before consuming the promise.
+      try{copied=navigator.clipboard.write([new ClipboardItem({"text/plain":data})]).then(()=>true,()=>false);}catch{}
+    }
     try{
       if(!manual&&!native&&!mailApp&&channel!=="copy"){
         try{tab=window.open("about:blank","_blank");}catch{/* Blocked by browser. */}
@@ -123,21 +136,21 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
         try{tab.document.title="MyBoard";if(tab.document.body)tab.document.body.textContent=t("invite.preparing");}catch{/* A loading label is optional. */}
       }
       const pending=invite();
-      let copied:Promise<boolean>|null=null;
-      if(chat&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
+      if(channel==="instagram"&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
         try{
           const blob=pending.then(url=>{if(!url)throw Error("No invitation");return new Blob([url],{type:"text/plain"});});
           copied=navigator.clipboard.write([new ClipboardItem({"text/plain":blob})]).then(()=>true,()=>false);
         }catch{}
       }
       const url=await pending;
+      resolveLink?.(url);
       if(!url){tab?.close();return;}
       if(channel==="copy"){await copy(url);return;}
       const subject=encodeURIComponent(t("share.subject")),body=encodeURIComponent(t("share.joinText",{url}));
       const email="mailto:?subject="+subject+"&body="+body;
       const gmail="https://mail.google.com/mail/?view=cm&fs=1&su="+subject+"&body="+body;
       const href=channel==="email"?(mailApp?email:gmail):
-        channel==="facebook"?"https://www.facebook.com/messages/new/":
+        channel==="facebook"?"https://www.facebook.com/messages/":
         channel==="instagram"?"https://www.instagram.com/direct/inbox/":
         channel==="whatsapp"?"https://wa.me/?text="+body:
         "https://t.me/share/url?url="+encodeURIComponent(url)+"&text="+subject;
@@ -156,7 +169,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
         setMessage(t(ok?"invite.copied":"invite.copyManual")+" "+t("invite.pasteInbox"));
       }
     }catch{try{tab?.close();}catch{}setMessage(t("invite.openManually"));}
-    finally{sending.current=false;setPreparing(false);}
+    finally{resolveLink?.(null);sending.current=false;setPreparing(false);}
   };
   const known=new Set(records.map(r=>r.id));
   const untracked=presence.filter(p=>p.role!=="owner"&&(!p.inviteId||!known.has(p.inviteId)));

@@ -189,7 +189,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
      const popup=owner.waitForEvent("popup");
      await owner.getByRole("button",{name:channel,exact:true}).click();
      const compose=await popup;
-     await expect(compose).toHaveURL(channel==="Facebook"?/^https:\/\/www\.facebook\.com\/messages\/new\//:/^https:\/\/mail\.google\.com\/mail\//);
+     await expect(compose).toHaveURL(channel==="Facebook"?/^https:\/\/www\.facebook\.com\/messages\/$/:/^https:\/\/mail\.google\.com\/mail\//);
      if(channel==="Email")expect(new URL(compose.url()).searchParams.get("body")).toContain("#inviteToken="+secret);
      else expect(compose.url()).not.toContain(secret);
      await expect(owner.getByTestId("invited-user")).toHaveCount(0);
