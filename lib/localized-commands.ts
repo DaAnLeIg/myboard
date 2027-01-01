@@ -1,5 +1,6 @@
 export const LOCALIZED_COMMANDS = {
   "ru": {
+    "invite.nickname": "Имя для участников этой доски. Оставь поле пустым, чтобы войти под номером.",
     "invite.blocked": "Браузер заблокировал окно. Ссылка ещё не создана. Разреши всплывающие окна или подготовь ссылку и нажми кнопку сервиса.",
     "invite.prepareLink": "Подготовить ссылку",
     "file.saveFolder": "Сохранить в папку {provider}…",
@@ -131,6 +132,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Дата не указана"
   },
   "en": {
+    "invite.nickname": "Name visible on this board. Leave blank to join as a numbered guest.",
     "invite.blocked": "Popup blocked. No link was created. Allow popups or prepare a link and click the service button.",
     "invite.prepareLink": "Prepare link",
     "file.saveFolder": "Save to {provider} folder…",
@@ -262,6 +264,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Date not specified"
   },
   "he": {
+    "invite.nickname": "שם שיוצג למשתתפים בלוח. אפשר להשאיר ריק כדי להצטרף עם מספר.",
     "invite.blocked": "החלון נחסם. לא נוצר קישור. אפשר חלונות קופצים או הכן קישור ולחץ על כפתור השירות.",
     "invite.prepareLink": "הכן קישור",
     "file.saveFolder": "שמירה בתיקיית {provider}…",
@@ -393,6 +396,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "לא צוין תאריך"
   },
   "ar": {
+    "invite.nickname": "اسمك الظاهر للمشاركين. اتركه فارغًا للدخول برقم.",
     "invite.blocked": "حظر المتصفح النافذة ولم يتم إنشاء رابط. اسمح بالنوافذ المنبثقة أو جهّز الرابط واضغط على زر الخدمة.",
     "invite.prepareLink": "تجهيز الرابط",
     "file.saveFolder": "حفظ في مجلد {provider}…",
@@ -524,6 +528,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "لم يُحدد التاريخ"
   },
   "cs": {
+    "invite.nickname": "Jméno pro účastníky. Nechte prázdné pro vstup pod číslem.",
     "invite.blocked": "Okno bylo zablokováno. Odkaz nevznikl. Povolte okna nebo připravte odkaz a klikněte na službu.",
     "invite.prepareLink": "Připravit odkaz",
     "file.saveFolder": "Uložit do složky {provider}…",
@@ -655,6 +660,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Datum neuvedeno"
   },
   "es-AR": {
+    "invite.nickname": "Nombre visible en el tablero. Dejalo vacío para entrar con un número.",
     "invite.blocked": "Ventana bloqueada. No se creó el enlace. Permití ventanas emergentes o prepará el enlace y pulsá el servicio.",
     "invite.prepareLink": "Preparar enlace",
     "file.saveFolder": "Guardar en la carpeta de {provider}…",
@@ -786,6 +792,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "Fecha no indicada"
   },
   "zh": {
+    "invite.nickname": "向白板成员显示的昵称。留空则以访客编号加入。",
     "invite.blocked": "弹窗被拦截，尚未创建链接。请允许弹窗，或生成链接后点击服务按钮。",
     "invite.prepareLink": "生成链接",
     "file.saveFolder": "保存到 {provider} 文件夹…",
@@ -896,6 +903,7 @@ export const LOCALIZED_COMMANDS = {
     "library.noDate": "未指定日期"
   },
   "ja": {
+    "invite.nickname": "参加者に表示する名前です。空欄の場合はゲスト番号で参加します。",
     "invite.blocked": "ポップアップがブロックされ、リンクは未作成です。許可するか、リンクを作成してサービスのボタンを押してください。",
     "invite.prepareLink": "リンクを作成",
     "file.saveFolder": "{provider} フォルダーに保存…",

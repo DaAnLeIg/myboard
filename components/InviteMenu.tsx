@@ -43,7 +43,12 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
           const labels=readInvitations(room,localStorage);
           const actual=await secureApi.listInvites(room);
           if(!active)return;
-          setRecords(actual.filter(r=>!r.revokedAt).map((r,i)=>({id:r.inviteId,name:labels.find(l=>l.id===r.inviteId)?.name??t("invite.guestNumber",{n:i+1}),role:r.role,createdAt:Date.parse(r.createdAt),...(r.joined?{joinedAt:Date.parse(r.createdAt)}:{})})));
+          setRecords(actual.filter(r=>!r.revokedAt).map(r=>{
+            const saved=labels.find(l=>l.id===r.inviteId)?.name;
+            const alias=saved&& !/^(Guest|Гость|אורח|ضيف|Host|Invitado|访客|ゲスト|来宾|Vendég|Gast|अतिथि)\s*\d+$/iu.test(saved)?saved:"";
+            const label=r.guestName||(r.guestNumber?t("invite.guestNumber",{n:r.guestNumber}):"");
+            return {id:r.inviteId,name:alias&&r.guestName&&alias!==label?alias+" · "+label:alias||label||(r.joined?t("invite.nameHint"):t("share.inviteLabel")),role:r.role,createdAt:Date.parse(r.createdAt),...(r.joined?{joinedAt:Date.parse(r.createdAt)}:{})};
+          }));
         }catch{if(active)setMessage(t("invite.manageFailed"));}
       };
       void refresh();const id=setInterval(()=>{if(open)void refresh();},3000);
@@ -66,12 +71,12 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
   const toggleCopy=async()=>{if(copyBusy||copySetting===null)return;setCopyBusy(true);try{
     const next=!copySetting;const outcome=await secureApi.workroom(room,"set_copy",{allowed:next});if(outcome!==next)throw Error();setCopySetting(next);
   }catch{setMessage(t("invite.manageFailed"));}finally{setCopyBusy(false);}};
-  const invite=async()=>{
+  const invite=async(named:boolean)=>{
     const prior=readInvitations(room,localStorage);
     if(secureEnabled){
       try{
-        const created=await secureApi.makeInvite(room,access);
-        const record:Invitation={id:created.inviteId,name:name.trim().slice(0,80)||t("invite.guestNumber",{n:prior.length+1}),role:access,createdAt:Date.now()};
+        const created=await secureApi.makeInvite(room,access,named);
+        const record:Invitation={id:created.inviteId,name:name.trim().slice(0,80),role:access,createdAt:Date.now()};
         try{writeInvitations(room,[...prior,record],localStorage);}catch{/* Local labels are optional; authorization stays on server. */}
         const url=buildSecureInviteUrl(window.location.origin,room,created.token);
         secureLinks.current.set(record.id,url);setRecords(old=>[...old.filter(r=>r.id!==record.id),record]);setName("");return url;
@@ -102,7 +107,13 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
     try{await navigator.clipboard.writeText(url);setMessage(t("invite.copied"));return true;}
     catch{setManualLink(url);setMessage(t("invite.copyManual"));return false;}
   };
-  const send=async(channel:Channel|"copy",manual=false)=>{
+  const sharePrepared=async(url:string)=>{
+    try{
+      await navigator.share({text:t("share.joinText",{url})});
+      setMessage(t("invite.confirmSend"));
+    }catch{setMessage(t("invite.openManually"));}
+  };
+  const send=async(channel:Channel|"copy",manual=false,system=false)=>{
     if(sending.current||role!=="owner")return;
     setBlocked(null);sending.current=true;setPreparing(true);setMessage("");setManualLink("");setComposer(null);
     const native=secureEnabled&&navigator.userAgent.includes("MyBoardAndroid/")&&location.origin==="https://myboard-fawn.vercel.app";
@@ -115,7 +126,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
     let resolveLink:((value:string|null)=>void)|undefined;
     // Start the clipboard request while the board still has focus. Only supply
     // the invitation after the popup and server have both succeeded.
-    if(channel==="facebook"&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
+    if(!system&&channel==="facebook"&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
       const link=new Promise<string|null>(resolve=>{resolveLink=resolve;});
       const data=link.then(url=>{
         if(!url)throw new Error("Invitation cancelled");
@@ -125,7 +136,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
       try{copied=navigator.clipboard.write([new ClipboardItem({"text/plain":data})]).then(()=>true,()=>false);}catch{}
     }
     try{
-      if(!manual&&!native&&!mailApp&&channel!=="copy"){
+      if(!system&&!manual&&!native&&!mailApp&&channel!=="copy"){
         try{tab=window.open("about:blank","_blank");}catch{/* Blocked by browser. */}
         if(!tab||tab.closed){
           setBlocked(channel);
@@ -135,7 +146,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
         tab.opener=null;
         try{tab.document.title="MyBoard";if(tab.document.body)tab.document.body.textContent=t("invite.preparing");}catch{/* A loading label is optional. */}
       }
-      const pending=invite();
+      const pending=invite(channel!=="copy");
       if(channel==="instagram"&&!native&&navigator.clipboard?.write&&typeof ClipboardItem!=="undefined"){
         try{
           const blob=pending.then(url=>{if(!url)throw Error("No invitation");return new Blob([url],{type:"text/plain"});});
@@ -157,6 +168,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
       const label=channel==="email"?(mailApp?t("invite.email"):"Gmail"):channel==="facebook"?"Messenger":CHANNELS.find(c=>c[0]===channel)![1];
       setComposer({href,label,...(channel==="email"?{email:mailApp?gmail:email}:{})});
       setManualLink(url);
+      if(system){await sharePrepared(url);return;}
       if(native){window.location.assign("myboard-share://invite?"+new URLSearchParams({channel,link:url}));setMessage(t("invite.confirmSend"));return;}
       setMessage(t(chat?"invite.pasteInbox":"invite.confirmSend"));
       if(mailApp){window.location.assign(email);return;}
@@ -175,8 +187,8 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
   const untracked=presence.filter(p=>p.role!=="owner"&&(!p.inviteId||!known.has(p.inviteId)));
   const drafts=records.filter(r=>invitationStatus(r,online)==="pending");
   const connected=records.filter(r=>invitationStatus(r,online)!=="pending");
-  const renderRecord=(r:Invitation)=>{const status=invitationStatus(r,online);return <li key={r.id} data-testid={status==="pending"?"pending-link":"invited-user"} data-invite-status={status} className={cn("rounded-lg border p-1.5",status==="online"?"border-emerald-500/40 text-emerald-700 dark:text-emerald-300":"border-blue-500/35 text-blue-700 dark:text-blue-300")}>
-                <div className="flex items-start gap-1"><span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full",status==="online"?"bg-emerald-500":"bg-blue-500")}/><span className="min-w-0 break-words text-xs font-medium">{r.name}</span></div>
+  const renderRecord=(r:Invitation,index:number)=>{const status=invitationStatus(r,online);return <li key={r.id} data-testid={status==="pending"?"pending-link":"invited-user"} data-invite-status={status} className={cn("rounded-lg border p-1.5",status==="online"?"border-emerald-500/40 text-emerald-700 dark:text-emerald-300":"border-blue-500/35 text-blue-700 dark:text-blue-300")}>
+                <div className="flex items-start gap-1"><span className={cn("mt-1 h-2 w-2 shrink-0 rounded-full",status==="online"?"bg-emerald-500":"bg-blue-500")}/><span className="min-w-0 break-words text-xs font-medium"><bdi>{r.name===t("share.inviteLabel")||!r.name?t("share.inviteLabel")+" "+(index+1):r.name}</bdi></span></div>
                 <p className="mt-0.5 text-[10px]">{t("invite.role."+r.role)} · {t("invite.status."+status)}</p>
                 {secureEnabled&&<div className="mt-1 flex flex-wrap gap-1">
                   <button type="button" disabled={managing!==null} className="rounded border border-current/30 px-1.5 py-1 text-[11px] disabled:opacity-50" onClick={()=>void manage(r,r.role==="viewer"?"editor":"viewer")}>{t(r.role==="viewer"?"invite.allowEditing":"invite.viewOnly")}</button>
@@ -198,6 +210,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
           <input readOnly value={manualLink} onFocus={e=>e.target.select()} className="w-full rounded border border-current/20 bg-transparent p-1 text-xs" aria-label={t("share.inviteLabel")}/>
           <div className="flex flex-wrap gap-3 text-xs">
             <button type="button" className="underline" onClick={()=>void copy(manualLink)}>{t("share.copyLink")}</button>
+            {composer?.label==="Messenger"&&typeof navigator.share==="function"&&<button type="button" className="underline" disabled={preparing} onClick={()=>void sharePrepared(manualLink)}>{t("file.systemChooser")}</button>}
             {composer&&<a data-testid="invite-compose" href={composer.href} target="_blank" rel="noopener noreferrer" className="inline-flex rounded-md bg-blue-600 px-3 py-2 font-semibold text-white">{composer.label} ↗</a>}
             {composer?.email&&<a href={composer.email} target="_blank" rel="noopener noreferrer" className="underline">{composer.label==="Gmail"?t("invite.email"):"Gmail"} ↗</a>}
           </div></div>}
@@ -211,6 +224,7 @@ export function InviteMenu({children,room,role,presence,dark,ivory,canSaveCopy,o
               <div className="flex flex-col gap-1.5 text-xs">{(["editor","viewer"] as const).map(r=><label key={r} className="flex items-center gap-1.5"><input type="radio" name="invite-access" checked={access===r} onChange={()=>{setAccess(r);setBlocked(null);setComposer(null);setManualLink("");setMessage("");}}/>{t("invite.role."+r)}</label>)}</div>
             </fieldset>
             <div className="flex flex-col gap-0.5">
+              {secureEnabled&&open&&typeof navigator.share==="function"&&!navigator.userAgent.includes("MyBoardAndroid/")&&<button type="button" disabled={preparing} onClick={()=>void send("facebook",false,true)} className="flex items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs hover:bg-black/5"><Send className="h-4 w-4 shrink-0"/>Messenger · {t("file.systemChooser")}</button>}
               {CHANNELS.map(([key,label,Icon])=><button type="button" key={key} disabled={preparing} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10" onClick={()=>void send(key)}><Icon className="h-4 w-4 shrink-0"/><span className="break-words min-w-0">{key==="email"?t("invite.email"):label}</span></button>)}
               <button type="button" disabled={preparing} onClick={()=>void send("copy")} className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-2 text-start text-xs sm:text-sm hover:bg-black/5 dark:hover:bg-white/10"><Copy className="h-4 w-4 shrink-0"/>{t("share.copyLink")}</button>
             </div>

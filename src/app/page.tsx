@@ -1,5 +1,6 @@
 "use client";
 
+import { useLocale } from "../../contexts/LocaleContext";
 import { Suspense, useEffect, useRef, useState } from "react";
 import { newOwnedRoom,getRoomRole,rememberOwnedRoom,parseGuestRole,ROOM_ACCESS_PARAM,type RoomRole } from "../../utils/roomAccess";
 import { INVITE_PARAM,parseInviteId } from "../../utils/invitationPresence";
@@ -48,6 +49,37 @@ function HomeContent() {
   return <Canvas key={`${ownId??""}:${room}:${resolved.role}:${inviteId??""}`} selectedDrawingId={ownId} roomRole={resolved.role} inviteId={resolved.role==="owner"?undefined:inviteId} />;
 }
 
+type Label={guestName?:string;guestNumber?:number};
+function GuestEntry({room,role,inviteId}:{room:string;role:RoomRole;inviteId:string}){
+  const {t}=useLocale();
+  const [label,setLabel]=useState<Label|null>(null);
+  const [show,setShow]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    let active=true;
+    void secureApi.guestLabel(room,null).then(row=>{
+      if(!active)return;
+      if(row.guestName||row.guestNumber)setLabel(row);else setShow(true);
+    }).catch(()=>{if(active)setFailed(true);});
+    return()=>{active=false;};
+  },[room]);
+  const enter=async(name:string)=>{
+    if(busy)return;
+    setBusy(true);
+    try{setLabel(await secureApi.guestLabel(room,name));}
+    catch{setFailed(true);}
+    finally{setBusy(false);}
+  };
+  if(label||failed)return <Canvas key={role} roomRole={role} inviteId={inviteId} guestLabel={label?.guestName||(label?.guestNumber?t("invite.guestNumber",{n:label.guestNumber}):t("invite.nameHint"))}/>;
+  if(!show)return <LoadingPage/>;
+  return <main className="flex min-h-dvh items-center justify-center bg-zinc-100 p-4 text-zinc-900">
+    <form className="w-full max-w-sm space-y-4 rounded-2xl bg-white p-5 shadow" onSubmit={e=>{e.preventDefault();void enter(String(new FormData(e.currentTarget).get("nickname")??"").trim());}}>
+      <h1 className="text-lg font-semibold">MyBoard</h1>
+      <label className="block text-sm">{t("invite.nickname")}<input type="text" name="nickname" autoComplete="off" dir="auto" maxLength={32} placeholder={t("invite.nameHint")} className="mt-2 w-full rounded border p-2"/></label>
+      <button disabled={busy} type="submit" className="w-full rounded bg-blue-600 p-2 text-white">{t("room.open")}</button>
+    </form></main>;
+}
 function SecureHomeContent(){
   const search=useSearchParams(), router=useRouter(), room=search.get("room")??"";
   const [resolved,setResolved]=useState<{room:string;role:RoomRole;inviteId?:string}|null>(null);
@@ -83,6 +115,7 @@ function SecureHomeContent(){
   },[room,router]);
   if(error)return <main className="flex min-h-screen items-center justify-center"><div role="alert" className="p-5 text-center">Room access unavailable. <button type="button" className="underline" onClick={()=>window.location.assign("/")}>MyBoard</button></div></main>;
   if(!room||resolved?.room!==room)return <LoadingPage/>;
+  if(resolved.role!=="owner"&&resolved.inviteId)return <GuestEntry key={room+resolved.inviteId} room={room} role={resolved.role} inviteId={resolved.inviteId}/>;
   return <Canvas key={"secure:"+room+":"+resolved.role} roomRole={resolved.role} inviteId={resolved.inviteId}/>;
 }
 

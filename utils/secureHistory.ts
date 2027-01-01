@@ -9,7 +9,7 @@ const same=(a:unknown,b:unknown):boolean=>{
  if(!a||!b||typeof a!=="object"||typeof b!=="object")return false;
  if(Array.isArray(a)||Array.isArray(b))return Array.isArray(a)&&Array.isArray(b)&&a.length===b.length&&a.every((x,i)=>same(x,b[i]));
  const left=a as Obj,right=b as Obj;
- const ks=Object.keys(left).filter(k=>k!=="mbUpdatedAt").sort(),rs=Object.keys(right).filter(k=>k!=="mbUpdatedAt").sort();
+ const ks=Object.keys(left).filter(k=>k!=="mbUpdatedAt"&&left[k]!==undefined).sort(),rs=Object.keys(right).filter(k=>k!=="mbUpdatedAt"&&right[k]!==undefined).sort();
  return ks.length===rs.length&&ks.every((k,i)=>k===rs[i]&&same(left[k],right[k]));
 };
 function indexed(objects:Obj[]){const m=new Map<string,Obj>();for(const o of objects){if(typeof o.mbCollabId!=="string"||!o.mbCollabId||m.has(o.mbCollabId))throw Error("Invalid history identity");m.set(o.mbCollabId,o);}return m;}

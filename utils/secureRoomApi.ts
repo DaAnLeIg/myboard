@@ -6,7 +6,7 @@ export type SecureGuestRole = Exclude<SecureRoomRole, "owner">;
 export type SecureLayer = "img" | "text" | "draw";
 export type RoomObject = { id:string; layer:SecureLayer; payload:Record<string,unknown>|null; revision:number; deleted:boolean };
 export type RoomSnapshot = { role:SecureRoomRole; objects:RoomObject[]; inviteId?:string };
-export type RoomInvite = { inviteId:string; role:SecureGuestRole; joined:boolean; revokedAt:string|null; createdAt:string };
+export type RoomInvite = { guestName?:string; guestNumber?:number; inviteId:string; role:SecureGuestRole; joined:boolean; revokedAt:string|null; createdAt:string };
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const tokenPattern = /^[0-9a-f]{64}$/i;
 const validId = (value:unknown):value is string => typeof value==="string" && uuid.test(value);
@@ -112,9 +112,9 @@ export function createSecureRoomApi(client:SupabaseClient) {
       if(!validId(value))throw new Error("Invalid room ID");
       return value;
     },
-    async makeInvite(room:string,requestedRole:SecureGuestRole){
+    async makeInvite(room:string,requestedRole:SecureGuestRole,named=false){
       if(!guestRole(requestedRole))throw new Error("Invalid role");
-      const v=record(await rpc("mb_make_invite",{p_room:id(room),p_role:requestedRole}));
+      const v=record(await rpc(named?"mb_make_named_invite":"mb_make_invite",{p_room:id(room),p_role:requestedRole}));
       if(!validId(v.inviteId)||typeof v.token!=="string"||!tokenPattern.test(v.token))throw new Error("Invalid invitation response");
       return {inviteId:v.inviteId,token:v.token};
     },
@@ -135,13 +135,17 @@ export function createSecureRoomApi(client:SupabaseClient) {
       });
       return {role:v.role,objects,...(validId(v.inviteId)?{inviteId:v.inviteId}:{})};
     },
+    async guestLabel(room:string,name:string|null){
+      const row=record(await rpc("mb_guest_label",{p_room:id(room),p_name:name}));
+      return {guestName:typeof row.guestName==="string"?row.guestName:undefined,guestNumber:typeof row.guestNumber==="number"?row.guestNumber:undefined};
+    },
     async listInvites(room:string):Promise<RoomInvite[]>{
       const v=await rpc("mb_list_invites",{p_room:id(room)});
       if(!Array.isArray(v))throw new Error("Invalid invitations response");
       return v.map(raw=>{
         const i=record(raw);
         if(!validId(i.inviteId)||!guestRole(i.role)||typeof i.joined!=="boolean"||typeof i.createdAt!=="string"||(i.revokedAt!==null&&typeof i.revokedAt!=="string"))throw new Error("Invalid invitation record");
-        return {inviteId:i.inviteId,role:i.role,joined:i.joined,createdAt:i.createdAt,revokedAt:i.revokedAt as string|null};
+        return {guestName:typeof i.guestName==="string"?i.guestName:undefined,guestNumber:typeof i.guestNumber==="number"?i.guestNumber:undefined,inviteId:i.inviteId,role:i.role,joined:i.joined,createdAt:i.createdAt,revokedAt:i.revokedAt as string|null};
       });
     },
     async manageInvite(room:string,invite:string,action:SecureGuestRole|"revoke"){

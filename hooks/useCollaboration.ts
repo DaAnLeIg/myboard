@@ -555,6 +555,7 @@ export type UseRoomCollabInput = {
   enabled: boolean;
   role:RoomRole;
   inviteId?:string;
+  guestLabel?:string;
   canvasesReady: boolean;
   isRestoringRef: React.MutableRefObject<boolean>;
   imgCanvasRef: React.RefObject<Canvas | null>;
@@ -570,6 +571,7 @@ export function useRoomCollaboration({
   enabled,
   role,
   inviteId,
+  guestLabel,
   canvasesReady,
   isRestoringRef,
   imgCanvasRef,
@@ -580,7 +582,7 @@ export function useRoomCollaboration({
   const [roomId] = useState(() => resolveRoomId());
   const [shareUrl, setShareUrl] = useState("");
   const clientIdRef = useRef(uuidv4());
-  const nameRef = useRef(getOrCreateDisplayName());
+  const nameRef = useRef(guestLabel||getOrCreateDisplayName());
   const colorRef = useRef(colorForClientId(clientIdRef.current));
   const isApplyingRemoteRef = useRef(false);
   const [roomFull, setRoomFull] = useState(false);
@@ -646,7 +648,8 @@ export function useRoomCollaboration({
       ...(role==="owner"?{journal:ownerJournal(roomId,localStorage),onResumeRequired:()=>{if(active)window.dispatchEvent(new Event("myboard-resume-required"));}}:{}),
       apply:async object=>{
         if(!active)return;
-        if(object.deleted){removeObjectByCollabId(object.layer,object.id,getCanvas,isApplyingRemoteRef);return;}
+        const rebased=()=>window.dispatchEvent(new CustomEvent("myboard-history-remote",{detail:{room:roomId,id:object.id,layer:object.layer}}));
+        if(object.deleted){removeObjectByCollabId(object.layer,object.id,getCanvas,isApplyingRemoteRef);rebased();return;}
         if(!object.payload)return;
         const data:Record<string,unknown>={...object.payload,[COLLAB_ID_KEY]:object.id};
         if(object.layer==="img"){
@@ -657,7 +660,7 @@ export function useRoomCollaboration({
           data.src=previous?.startsWith("data:image/")?previous:await mediaCache.get(path);
           if(!active)return;
         }
-        if(active)try{await upsertObjectOnCanvas(object.layer,data,getCanvas,isApplyingRemoteRef,true);}catch(error){if(object.layer==="img"&&typeof data[STORAGE_PATH_KEY]==="string")mediaCache.forget(data[STORAGE_PATH_KEY]);throw error;}
+        if(active)try{await upsertObjectOnCanvas(object.layer,data,getCanvas,isApplyingRemoteRef,true);rebased();}catch(error){if(object.layer==="img"&&typeof data[STORAGE_PATH_KEY]==="string")mediaCache.forget(data[STORAGE_PATH_KEY]);throw error;}
       },
       onDenied:()=>{if(active)window.dispatchEvent(new CustomEvent("myboard-room-access-denied",{detail:roomId}));},
       onError:()=>{if(active)window.dispatchEvent(new Event("myboard-secure-sync-error"));},
@@ -1232,6 +1235,7 @@ export function useRoomCollaboration({
     shareUrl,
     roomFull,
     cursors,
+    isApplyingRemoteRef,
     participants: Math.max(participants, 1),
     presence,
   };

@@ -66,7 +66,7 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
      return denial();
     }
     if(fn==="mb_read_room")return reply({role:who,objects:[...records.values()]});
-    if(fn==="mb_make_invite"&&who==="owner")return reply({inviteId:invite,token:secret});
+    if((fn==="mb_make_invite"||fn==="mb_make_named_invite")&&who==="owner")return reply({inviteId:invite,token:secret});
     if(fn==="mb_list_invites"&&who==="owner")return reply([]);
     if(fn==="mb_write_object"&&who!=="viewer"){
      const revision=(records.get(args.p_id)?.revision??0)+1;
@@ -116,6 +116,11 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     for(let k=0;k<pixels.length;k+=4)if(pixels[k+3]>100&&pixels[k]<100&&pixels[k+1]<100&&pixels[k+2]<100)return true;
     return false;
    });
+   await owner.getByRole("button",{name:/^Undo/}).filter({visible:true}).first().click();
+   await expect.poll(()=>photoPixel(owner,180,200)).toBe("red");
+   await expect.poll(()=>photoPixel(viewer,180,200)).toBe("red");
+   await owner.keyboard.press("Control+Shift+z");
+   await expect.poll(()=>photoPixel(viewer,180,200)).toBe("paper");
    console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
    await owner.getByRole("button",{name:"Continue",exact:true}).click();
    await expect.poll(()=>visibleText(owner)).toBe(true);
@@ -167,6 +172,11 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    await expect.poll(()=>photoPixel(viewer,180,200)).toBe("paper");
    expect(await photoPixel(owner,220,200)).toBe("red");
    expect(await photoPixel(viewer,220,200)).toBe("red");
+   await owner.getByRole("button",{name:/^Undo/}).filter({visible:true}).first().click();
+   await expect.poll(()=>photoPixel(owner,180,200)).toBe("red");
+   await expect.poll(()=>photoPixel(viewer,180,200)).toBe("red");
+   await owner.keyboard.press("Control+Shift+z");
+   await expect.poll(()=>photoPixel(viewer,180,200)).toBe("paper");
    console.log('Reloading owner',records.size);await owner.reload({waitUntil:'domcontentloaded'});await expect(owner.locator("canvas.upper-canvas")).toHaveCount(3);
    await owner.getByRole("button",{name:"Continue",exact:true}).click();
    await expect.poll(()=>photoPixel(owner,180,200)).toBe("paper");

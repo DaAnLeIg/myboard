@@ -145,11 +145,12 @@ type CanvasProps = {
   selectedDrawingId?: string | null;
   roomRole: RoomRole;
   inviteId?:string;
+  guestLabel?:string;
 };
 
 type EditableTextObject = fabric.IText | fabric.Textbox;
 
-export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: CanvasProps) {
+export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,guestLabel }: CanvasProps) {
   const isOwner=roomRole==="owner",canEdit=roomRole!=="viewer";
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const boardSectionRef = useRef<HTMLElement | null>(null);
@@ -231,13 +232,13 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     useSavedWorksRefresh();
   const undoStackRef = useRef<CanvasSnapshot[]>([]);
   const redoStackRef = useRef<CanvasSnapshot[]>([]);
-  const suppressHistoryUntilRef = useRef(0);
+  const flushHistoryRef=useRef<(()=>void)|null>(null);
 
-  const { roomId: collabRoomId, roomFull, cursors, participants: collabParticipants,presence:collabPresence } =
+  const { roomId: collabRoomId, isApplyingRemoteRef, roomFull, cursors, participants: collabParticipants,presence:collabPresence } =
     useRoomCollaboration({
       enabled: true,
       role:roomRole,
-      inviteId,
+      inviteId,guestLabel,
       canvasesReady,
       isRestoringRef: isLoadingDrawingRef,
       imgCanvasRef,
@@ -781,7 +782,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       setCanRedo(false);
         setCanUndo(false);
       }
-      suppressHistoryUntilRef.current = Date.now() + 400;
+
     },
     [],
   );
@@ -796,6 +797,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
   },[loadDrawing,snapshotFromCanvases,collabRoomId]);
 
   const performUndo = useCallback(async () => {
+    flushHistoryRef.current?.();
     if (!canEdit || isLoadingDrawingRef.current || undoStackRef.current.length <= 1) return;
     const current=undoStackRef.current.at(-1)!,prev=undoStackRef.current.at(-2)!;
     isLoadingDrawingRef.current=true;
@@ -805,7 +807,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       setCanRedo(true);setCanUndo(undoStackRef.current.length>1);
     }catch(e){console.warn("Undo synchronization failed",e);bumpNetworkError();}
     finally{isLoadingDrawingRef.current=false;}
-    suppressHistoryUntilRef.current=Date.now()+400;
+
     requestSaveRef.current?.();
   },[applyHistoryTransition,canEdit,bumpNetworkError]);
 
@@ -828,7 +830,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       if (!(event.ctrlKey || event.metaKey) || event.altKey || isLoadingDrawingRef.current) return;
       if (event.target instanceof HTMLElement && (event.target.isContentEditable ||
           ["INPUT", "TEXTAREA", "SELECT"].includes(event.target.tagName))) return;
-      const key = event.key.toLowerCase();
+      const key = event.code==="KeyZ"?"z":event.code==="KeyY"?"y":event.key.toLowerCase();
       if (key === "y" || (key === "z" && event.shiftKey)) {
         event.preventDefault(); void performRedo();
       } else if (key === "z") {
@@ -1046,22 +1048,32 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     recalcDocumentHeightRef.current = () => recalcDocumentHeight();
     window.addEventListener("resize", scheduleRecalc);
 
-    const undoSnapshotFingerprint = (s: CanvasSnapshot) =>
-      JSON.stringify({
-        imgLayer: s.imgLayer,
-        textLayer: s.textLayer,
-        drawLayer: s.drawLayer,
-        canvasWidth: s.canvasWidth,
-        canvasHeight: s.canvasHeight,
-      });
+    const undoSnapshotFingerprint = (s:CanvasSnapshot) =>
+      JSON.stringify([s.imgLayer,s.textLayer,s.drawLayer],(key,v)=>key==="mbUpdatedAt"?undefined:v);
 
-    const commitUndoHistory = async () => {
-      if (isLoadingDrawingRef.current) {
-        return;
+    // Remote updates are the baseline, never an action that a local Undo can remove.
+    const onRemote=(event:Event)=>{
+      const {room,id,layer}=(event as CustomEvent).detail;
+      if(!undoStackRef.current.length||room!==collabRoomId||!id||!["draw","text","img"].includes(layer))return;
+      const key=layer==="draw"?"drawLayer":layer==="text"?"textLayer":"imgLayer";
+      const live=snapshotFromCanvases(imgCanvas,textCanvas,drawCanvas);
+      const incoming=projectObjects(live[key]).find(obj=>obj.mbCollabId===id);
+      for(const snap of [...undoStackRef.current,...redoStackRef.current]){
+        const objects=projectObjects(snap[key]);
+        const at=objects.findIndex(o=>o.mbCollabId===id);
+        if(at!==-1)objects.splice(at,1);
+        if(incoming)objects.splice(at<0?objects.length:at,0,incoming);
+        snap[key]={...(snap[key] as Record<string,unknown>),objects};
       }
-      if (Date.now() < suppressHistoryUntilRef.current) {
-        return;
-      }
+      const prune=(stack:CanvasSnapshot[])=>stack.filter((s,i)=>!i||undoSnapshotFingerprint(stack[i-1])!==undoSnapshotFingerprint(s));
+      undoStackRef.current=prune(undoStackRef.current);
+      redoStackRef.current=prune([undoStackRef.current.at(-1)!,...redoStackRef.current.slice().reverse()]).slice(1).reverse();
+      setCanUndo(undoStackRef.current.length>1);
+      setCanRedo(redoStackRef.current.length>0);
+    };
+    if(secureEnabled)window.addEventListener("myboard-history-remote",onRemote);
+    const commitUndoHistory = () => {
+      if (isLoadingDrawingRef.current || isApplyingRemoteRef.current) return;
       const ic = imgCanvasRef.current;
       const tc = textCanvasRef.current;
       const dc = drawCanvasRef.current;
@@ -1094,6 +1106,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       }, 480);
     };
 
+    flushHistoryRef.current=()=>{
+      if(historyDebounce){clearTimeout(historyDebounce);historyDebounce=null;commitUndoHistory();}
+    };
+    textCanvas.on("text:changed",scheduleUndoHistory);
     drawCanvas.on("path:created", (event) => {
       if (!event.path) {
         return;
@@ -1107,6 +1123,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         event.path.globalCompositeOperation = "destination-out";
       }
       drawCanvas.renderAll();
+      commitUndoHistory();
       scheduleRecalc();
       queueSaveDocument();
     });
@@ -1124,8 +1141,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     };
     const finishErase=(last:XY)=>{
       if(!erasePoints)return;
-      const points=erasePoints;appendErasePoint(points,last,0.2);erasePoints=null;shapePreviewPathRef.current?.setAttribute("d","");
-      if(pinchingRef.current||activeToolRef.current!=="eraser"||isLoadingDrawingRef.current)return;
+      const points=erasePoints;appendErasePoint(points,last,0.2);shapePreviewPathRef.current?.setAttribute("d","");
+      if(pinchingRef.current||activeToolRef.current!=="eraser"||isLoadingDrawingRef.current){erasePoints=null;return;}
       // A single gesture is one undo transaction, even across all three layers.
       let changed=false;
       for(const canvas of [imgCanvas,textCanvas,drawCanvas]){
@@ -1135,7 +1152,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
         }
         canvas.requestRenderAll();
       }
-      if(changed){void commitUndoHistory();queueSaveDocument();}
+      erasePoints=null;if(changed){void commitUndoHistory();queueSaveDocument();}
     };
     const renderShapePreview = (pos:{x:number;y:number}) => {
       if(!shapeStart)return;
@@ -1395,14 +1412,18 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       canvas.on("object:added", queueSaveDocument);
       canvas.on("object:removed", queueSaveDocument);
       canvas.on("object:modified", queueSaveDocument);
-      canvas.on("object:added", () => {
-        void commitUndoHistory();
+      canvas.on("object:added", (event) => {
+        if(isLoadingDrawingRef.current||isApplyingRemoteRef.current)return;
+        // Fabric fires object:added before path:created finalizes the stroke.
+        if(canvas===drawCanvas&&event.target instanceof fabric.Path){
+          queueMicrotask(()=>{if(drawCanvasRef.current===drawCanvas)commitUndoHistory();});
+        }else commitUndoHistory();
       });
       canvas.on("object:removed", () => {
         void commitUndoHistory();
       });
       canvas.on("object:modified", () => {
-        scheduleUndoHistory();
+        if(!isLoadingDrawingRef.current&&!isApplyingRemoteRef.current&&!erasePoints)commitUndoHistory();
       });
     });
 
@@ -1414,6 +1435,8 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
 
     return () => {
       setCanvasesReady(false);
+      window.removeEventListener("myboard-history-remote",onRemote);
+      flushHistoryRef.current=null;
       if (historyDebounce) {
         clearTimeout(historyDebounce);
         historyDebounce = null;
@@ -1443,7 +1466,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
       textCanvasRef.current = null;
       drawCanvasRef.current = null;
     };
-  }, [snapshotFromCanvases,persistSnapshotLocally,bumpNetworkError,isOwner,canEdit]);
+  }, [snapshotFromCanvases,persistSnapshotLocally,bumpNetworkError,isOwner,canEdit,collabRoomId,isApplyingRemoteRef]);
 
   useEffect(() => {
     if (!canvasesReady || !isOwner) return;
