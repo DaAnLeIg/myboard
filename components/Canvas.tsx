@@ -26,6 +26,7 @@ import { ShapeHandles } from "./ShapeHandles";
 import { newOwnedRoom,type RoomRole } from "../utils/roomAccess";
 import { createSecureRoomApi } from "../utils/secureRoomApi";
 import { restoreDeviceBoard } from "../utils/secureBoardRestore";
+import { secureHistoryTransition } from "../utils/secureHistory";
 import { supabase } from "../utils/supabaseClient";
 const secureEnabled=process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS==="1";
 const secureApi=createSecureRoomApi(supabase);
@@ -774,45 +775,42 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId }: C
     [],
   );
 
+  const applyHistoryTransition=useCallback(async(from:CanvasSnapshot,to:CanvasSnapshot)=>{
+    if(!secureEnabled){await loadDrawing(JSON.parse(JSON.stringify(to)) as CanvasSnapshot,{skipHistorySeed:true});return;}
+    const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
+    if(!img||!text||!draw)throw Error("Board unavailable");
+    const {snapshot,changes}=secureHistoryTransition(snapshotFromCanvases(img,text,draw),from,to,collabRoomId);
+    await loadDrawing(snapshot,{skipHistorySeed:true});
+    window.dispatchEvent(new CustomEvent("myboard-secure-history",{detail:{room:collabRoomId,changes}}));
+  },[loadDrawing,snapshotFromCanvases,collabRoomId]);
+
   const performUndo = useCallback(async () => {
-    if (!canEdit || isLoadingDrawingRef.current || undoStackRef.current.length <= 1) {
-      return;
-    }
-    const current = undoStackRef.current.pop();
-    if (current) redoStackRef.current.push(current);
-    setCanRedo(redoStackRef.current.length > 0);
-    const prev = undoStackRef.current[undoStackRef.current.length - 1];
-    if (!prev) {
-      return;
-    }
-    isLoadingDrawingRef.current = true;
-    try {
-      await loadDrawing(JSON.parse(JSON.stringify(prev)) as CanvasSnapshot, {
-        skipHistorySeed: true,
-      });
-    } finally {
-      isLoadingDrawingRef.current = false;
-    }
-    setCanUndo(undoStackRef.current.length > 1);
-    suppressHistoryUntilRef.current = Date.now() + 400;
+    if (!canEdit || isLoadingDrawingRef.current || undoStackRef.current.length <= 1) return;
+    const current=undoStackRef.current.at(-1)!,prev=undoStackRef.current.at(-2)!;
+    isLoadingDrawingRef.current=true;
+    try{
+      await applyHistoryTransition(current,prev);
+      undoStackRef.current.pop();redoStackRef.current.push(current);
+      setCanRedo(true);setCanUndo(undoStackRef.current.length>1);
+    }catch(e){console.warn("Undo synchronization failed",e);bumpNetworkError();}
+    finally{isLoadingDrawingRef.current=false;}
+    suppressHistoryUntilRef.current=Date.now()+400;
     requestSaveRef.current?.();
-  }, [loadDrawing,canEdit]);
+  },[applyHistoryTransition,canEdit,bumpNetworkError]);
 
   const performRedo = useCallback(async () => {
-    if (!canEdit || isLoadingDrawingRef.current) return;
-    const next = redoStackRef.current.pop();
-    if (!next) return;
-    setCanRedo(redoStackRef.current.length > 0);
-    isLoadingDrawingRef.current = true;
-    try {
-      await loadDrawing(next, { skipHistorySeed: true });
-      undoStackRef.current.push(next);
-      setCanUndo(undoStackRef.current.length > 1);
-    } finally {
-      isLoadingDrawingRef.current = false;
-    }
+    if (!canEdit || isLoadingDrawingRef.current || !redoStackRef.current.length) return;
+    const current=undoStackRef.current.at(-1),next=redoStackRef.current.at(-1);
+    if(!current||!next)return;
+    isLoadingDrawingRef.current=true;
+    try{
+      await applyHistoryTransition(current,next);
+      redoStackRef.current.pop();undoStackRef.current.push(next);
+      setCanUndo(undoStackRef.current.length>1);setCanRedo(redoStackRef.current.length>0);
+    }catch(e){console.warn("Redo synchronization failed",e);bumpNetworkError();}
+    finally{isLoadingDrawingRef.current=false;}
     requestSaveRef.current?.();
-  }, [loadDrawing,canEdit]);
+  },[applyHistoryTransition,canEdit,bumpNetworkError]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
