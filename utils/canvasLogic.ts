@@ -1,4 +1,5 @@
 import * as fabric from "fabric";
+import {prepareRoomPhoto,imageDataUrl} from "./roomPhoto";
 import {
   dataUrlToBlob,
   STORAGE_PATH_KEY,
@@ -147,8 +148,12 @@ export async function insertImageFromFile(
   let source: string;
   let storagePath: string | undefined;
   if(ctx.uploadPrivate){
-    storagePath=await ctx.uploadPrivate(file);
-    source=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(file);});
+    const preview=await prepareRoomPhoto(file);
+    const extension=preview.blob.type==="image/webp"?"webp":preview.blob.type==="image/png"?"png":"jpg";
+    const lightweight=new File([preview.blob],"board-photo."+extension,{type:preview.blob.type});
+    source=await imageDataUrl(lightweight);
+    // The owner and every guest use the exact same derivative, not the original.
+    storagePath=await ctx.uploadPrivate(lightweight);
   }else try {
     if (!navigator.onLine) throw new Error("Offline");
     const uploaded = await uploadImageBlob(file, { contentType: file.type || "image/png", extension: ext });

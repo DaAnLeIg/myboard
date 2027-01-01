@@ -53,6 +53,14 @@ describe("secure board synchronization",()=>{
    await resumed.start();expect(onResumeRequired).toHaveBeenCalled();await resumed.flush();expect(saved).toHaveLength(1);await resumed.resume();expect(saved).toHaveLength(0);
   }finally{resumed.stop();}
  });
+ it("retries a failed image without blocking unrelated objects",async()=>{
+  const f=fixture();try{
+   f.api.readRoom.mockResolvedValue({role:"viewer",objects:[{id,layer:"img",payload:{mbStoragePath:"private"},revision:1,deleted:false},{id:other,layer:"text",payload:{text:"visible"},revision:1,deleted:false}]});
+   f.apply.mockRejectedValueOnce(Error("temporary image download failure"));await f.sync.start();
+   expect(f.apply).toHaveBeenCalledTimes(2);expect(f.onError).toHaveBeenCalledTimes(1);
+   await f.sync.refresh();expect(f.apply).toHaveBeenCalledTimes(3);expect(f.apply).toHaveBeenLastCalledWith(expect.objectContaining({layer:"img"}));
+  }finally{f.sync.stop();}
+ });
  it("applies only new snapshots and surfaces stale revisions",async()=>{
   const f=fixture();try{
    const o={id:other,layer:"draw" as const,payload:{value:1},revision:3,deleted:false};

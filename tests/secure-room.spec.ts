@@ -1,14 +1,17 @@
 import {test,expect,type BrowserContext} from "@playwright/test";
 import {randomUUID} from "node:crypto";
+import sharp from "sharp";
 type Role="owner"|"viewer"|"editor"|"outsider";
 type Item={id:string;layer:string;payload:Record<string,unknown>|null;revision:number;deleted:boolean};
 test.describe("private room browser contract (isolated mock transport)",()=>{
  test.skip(process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS!=="1","Requires private-mode build");
  test("owner saves, invited viewer reads, outsider and revoked editor are denied",async({browser})=>{
+  test.setTimeout(60000);
   const room=randomUUID(),invite=randomUUID(),secret="a".repeat(64),editSecret="b".repeat(64);
   const records=new Map<string,Item>();let revoked=false,joinedViewer=false,joinedEditor=false,legacyCalls=0;
   const contexts:BrowserContext[]=[];
-  let copyAllowed=false,accepted=false;const proposalId=randomUUID();
+  let copyAllowed=false,accepted=false;
+  const media=new Map<string,{bytes:Buffer;type:string}>();let viewerDownloads=0;const proposalId=randomUUID();
   const proposal={format:"myboard",version:1,name:"Guest proposal",snapshot:{canvasWidth:640,canvasHeight:840,savedAt:new Date().toISOString(),imgLayer:{objects:[]},textLayer:{objects:[]},drawLayer:{objects:[{type:"rect",left:15,top:15,width:50,height:30,fill:"red"}]}}};
   async function client(who:Role){
    const ctx=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,locale:"en-US"});
@@ -21,6 +24,25 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
     if(req.method()==="OPTIONS")return reply({});
     if(path.endsWith("/auth/v1/signup")||path.endsWith("/auth/v1/token"))return reply({access_token:jwt,token_type:"bearer",expires_in:3600,refresh_token:"mock",user:sessionUser});
     if(path.endsWith("/auth/v1/user"))return reply(sessionUser);
+    const storageMatch=/\/storage\/v1\/object\/(?:authenticated\/)?myboard-room-media\/(.+)$/.exec(path);
+    if(storageMatch){
+     const key=storageMatch[1];if(!key.startsWith(room+"/")||who==="outsider"||who==="editor"&&(!joinedEditor||revoked)||who==="viewer"&&!joinedViewer)return reply({message:"Denied"},403);
+     if(req.method()==="POST"&&who==="owner"){
+      const raw=req.postDataBuffer();if(!raw)throw Error("Missing test upload");const type=req.headers()["content-type"]??"";
+      let bytes=raw,mime=type;
+      if(type.includes("multipart/form-data")){
+       const form=await new Response(new Uint8Array(raw),{headers:{"content-type":type}}).formData();
+       const file=Array.from(form.values()).find(v=>typeof v!=="string");if(!file||typeof file==="string")throw Error("Missing photo");bytes=Buffer.from(await file.arrayBuffer());mime=file.type;
+      }
+      media.set(key,{bytes,type:mime});return reply({Key:"myboard-room-media/"+key});
+     }
+     if(req.method()==="GET"){
+      if(who==="viewer"&&++viewerDownloads===1)return reply({message:"Temporary media failure"},503);
+      const item=media.get(key);if(!item)return reply({message:"Missing"},404);
+      return route.fulfill({status:200,body:item.bytes,contentType:item.type,headers:{"access-control-allow-origin":"*","access-control-allow-headers":"*"}});
+     }
+     return reply({message:"Denied"},403);
+    }
     if(!path.includes("/rest/v1/rpc/")){legacyCalls++;return reply({code:"42501",message:"Unexpected legacy path"},403);}
     const fn=path.split("/").at(-1),args=req.postDataJSON()??{};
     const denial=()=>reply({code:"42501",message:"Room access denied",details:null,hint:null},403);
@@ -103,6 +125,27 @@ test.describe("private room browser contract (isolated mock transport)",()=>{
    await expect(viewer.getByTestId("read-only-board")).toHaveCount(1);
    await expect(viewer.getByRole("toolbar")).toHaveCount(0);
    await expect.poll(()=>visibleText(viewer)).toBe(true);
+   // Synthetic noisy photo, never a user's personal file. Only the derivative is uploaded.
+   const pixels=Buffer.alloc(1600*1000*3);let seed=17;
+   for(let i=0;i<pixels.length;i+=3){seed=(Math.imul(seed,1664525)+1013904223)>>>0;pixels[i]=160+(seed&95);pixels[i+1]=(seed>>>8)&63;pixels[i+2]=(seed>>>16)&63;}
+   const png=await sharp(pixels,{raw:{width:1600,height:1000,channels:3}}).png().toBuffer();
+   expect(png.length).toBeGreaterThan(180*1024);
+   await owner.locator('input[type=file][accept="image/*"]').setInputFiles({name:"synthetic.png",mimeType:"image/png",buffer:png});
+   await expect.poll(()=>media.size).toBe(1);
+   await expect.poll(()=>[...records.values()].some(r=>r.layer==="img"&&!r.deleted)).toBe(true);
+   const stored=[...media.values()][0];expect(stored.bytes.length).toBeLessThanOrEqual(180*1024);
+   const meta=await sharp(stored.bytes).metadata();expect(Math.max(meta.width??0,meta.height??0)).toBeLessThanOrEqual(1280);
+   const photo=[...records.values()].find(r=>r.layer==="img")!;expect(photo.payload?.src).toBeUndefined();
+   const visiblePhoto=async(p:typeof viewer)=>p.locator("canvas.lower-canvas").first().evaluate(el=>{
+    const c=el as HTMLCanvasElement,ctx=c.getContext("2d")!;const a=ctx.getImageData(0,0,c.width,c.height).data;
+    for(let i=0;i<a.length;i+=4)if(a[i]>150&&a[i+1]<100&&a[i+2]<100&&a[i+3]>200)return true;return false;
+   });
+   await expect.poll(()=>visiblePhoto(owner)).toBe(true);
+   await expect.poll(()=>visiblePhoto(viewer),{timeout:15000}).toBe(true);expect(viewerDownloads).toBe(2);
+   records.set(photo.id,{...photo,revision:photo.revision+1,payload:{...photo.payload,left:25}});
+   await viewer.waitForTimeout(3000);expect(viewerDownloads).toBe(2);
+   // A guest who has not been granted copy permission has no persistent board snapshot.
+   expect(await viewer.evaluate(async()=>{const dbs=await indexedDB.databases();return dbs.some(d=>d.name==="myboard-local");})).toBe(false);
    // Owner grants copy without giving the viewer editing rights.
    const participants=(p:typeof owner)=>p.getByRole("button",{name:/Users online: /}).filter({visible:true}).first();
    await participants(owner).click();

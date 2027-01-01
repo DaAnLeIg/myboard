@@ -23,7 +23,9 @@ export function createSecureRoomSync({room,api,apply,onDenied,onError,onRole,jou
   if(role==="viewer"){pending.clear();persist();}
   for(const object of snapshot.objects){
    if((applied.get(object.id)??0)>=object.revision||pending.has(object.id))continue;
-   await apply(object);if(closed)return;applied.set(object.id,object.revision);
+   // A temporarily unavailable photo must not stall other updates or mark itself as applied.
+   try{await apply(object);}catch(error){if(closed)return;onError(error);continue;}
+   if(closed)return;applied.set(object.id,object.revision);
   }
   ready=true;
  }

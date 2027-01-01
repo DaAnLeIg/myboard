@@ -18,6 +18,8 @@ import type { HistoryMutation } from "../utils/secureHistory";
 const secureRoomsEnabled = process.env.NEXT_PUBLIC_MYBOARD_SECURE_ROOMS === "1";
 const secureApi = createSecureRoomApi(supabase);
 import { STORAGE_PATH_KEY } from "../utils/imageStorage";
+import {imageDataUrl} from "../utils/roomPhoto";
+import {createSessionMediaCache} from "../utils/sessionMediaCache";
 import { parseShapeModel, SHAPE_MODEL_KEY } from "../utils/shapeModel";
 import type { RoomRole } from "../utils/roomAccess";
 import {normalizePresence,type RoomPresence} from "../utils/invitationPresence";
@@ -360,11 +362,11 @@ export async function upsertObjectOnCanvas(
       }
 
       if (existing && isFabricImageType(existing.type)) {
-        const prevSrc = getRemoteImageSrc(existing);
+        const prevSrc = allowPrivateImage?(existing as FabricImage).getSrc():getRemoteImageSrc(existing);
         const tr = pickTransform(data);
         if (typeof prevSrc === "string" && prevSrc !== src) {
-          canvas.remove(existing);
           const img = await FabricImage.fromURL(src, { crossOrigin: "anonymous" });
+          canvas.remove(existing);
           img.set(tr);
           if (data[STORAGE_PATH_KEY] != null) {
             (img as FabricObject & { set: (a: object) => void }).set({
@@ -512,6 +514,7 @@ export async function upsertObjectOnCanvas(
     canvas.requestRenderAll();
   } catch (e) {
     console.warn("collab: upsertObjectOnCanvas failed", e);
+    if(allowPrivateImage)throw e;
   } finally {
     isApplyingRemoteRef.current = false;
   }
@@ -634,6 +637,7 @@ export function useRoomCollaboration({
     let remoteQueue = Promise.resolve();
     const liveChanges = new Set<string>();
     let active = true;
+    const mediaCache=createSessionMediaCache(async path=>imageDataUrl(await secureApi.downloadMedia(roomId,path)));
     const secureSync = secureRoomsEnabled ? createSecureRoomSync({room:roomId,api:secureApi,
       ...(role==="owner"?{journal:ownerJournal(roomId,localStorage),onResumeRequired:()=>{if(active)window.dispatchEvent(new Event("myboard-resume-required"));}}:{}),
       apply:async object=>{
@@ -644,11 +648,12 @@ export function useRoomCollaboration({
         if(object.layer==="img"){
           const path=data[STORAGE_PATH_KEY];
           if(typeof path!=="string")throw new Error("Private image path required");
-          const blob=await secureApi.downloadMedia(roomId,path);
+          const existing=findObjectByCollabId(imgC,object.id);
+          const previous=existing instanceof FabricImage&&existing.get(STORAGE_PATH_KEY)===path?existing.getSrc():null;
+          data.src=previous?.startsWith("data:image/")?previous:await mediaCache.get(path);
           if(!active)return;
-          data.src=await new Promise<string>((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(String(reader.result));reader.onerror=()=>reject(reader.error);reader.readAsDataURL(blob);});
         }
-        if(active)await upsertObjectOnCanvas(object.layer,data,getCanvas,isApplyingRemoteRef,true);
+        if(active)try{await upsertObjectOnCanvas(object.layer,data,getCanvas,isApplyingRemoteRef,true);}catch(error){if(object.layer==="img"&&typeof data[STORAGE_PATH_KEY]==="string")mediaCache.forget(data[STORAGE_PATH_KEY]);throw error;}
       },
       onDenied:()=>{if(active)window.dispatchEvent(new CustomEvent("myboard-room-access-denied",{detail:roomId}));},
       onError:()=>{if(active)window.dispatchEvent(new Event("myboard-secure-sync-error"));},
@@ -1182,6 +1187,7 @@ export function useRoomCollaboration({
 
     return () => {
       active = false;
+      mediaCache.close();
       window.removeEventListener("myboard-secure-history",onSecureHistory);
       window.removeEventListener("myboard-resume-room",onResume);
       secureSync?.stop();

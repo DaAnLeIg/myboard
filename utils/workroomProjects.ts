@@ -3,6 +3,7 @@ import type {createSecureRoomApi,SecureLayer} from "./secureRoomApi";
 import {freshBoardIdentity,projectObjects,validatePortableBoard,makePortableBoard} from "./portableBoard";
 import {importPdfSnapshot} from "./pdfImport";
 import * as fabric from "fabric";
+import {prepareRoomPhoto,imageDataUrl} from "./roomPhoto";
 type Api=Pick<ReturnType<typeof createSecureRoomApi>,"uploadMedia"|"workroom">;
 export const MAX_PROPOSAL_BYTES=5*1024*1024;
 export function projectForProposal(name:string,snapshot:CanvasSnapshot){
@@ -11,11 +12,12 @@ export function projectForProposal(name:string,snapshot:CanvasSnapshot){
  return project as Record<string,unknown>;
 }
 export async function readProposalFile(file:File){
- if(file.size>MAX_PROPOSAL_BYTES)throw Error("Proposal exceeds 5 MB");
+ if(!file.type.startsWith("image/")&&file.size>MAX_PROPOSAL_BYTES)throw Error("Proposal exceeds 5 MB");
  if(file.name.toLowerCase().endsWith(".myboard"))return validatePortableBoard(JSON.parse(await file.text()));
  if(file.type==="application/pdf"||file.name.toLowerCase().endsWith(".pdf"))return {name:file.name,snapshot:await importPdfSnapshot(file)};
  if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type))throw Error("Unsupported file");
- const src=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result));r.onerror=()=>reject(r.error);r.readAsDataURL(file);});
+ const preview=await prepareRoomPhoto(file);
+ const src=await imageDataUrl(preview.blob);
  const image=await fabric.FabricImage.fromURL(src);if(!image.width||!image.height||image.width*image.height>16_000_000)throw Error("Image dimensions");
  image.scale(Math.min(1,620/image.width));image.set({left:10,top:10});
  const snapshot:CanvasSnapshot={canvasWidth:640,canvasHeight:Math.max(840,Math.ceil(image.getScaledHeight()+20)),savedAt:new Date().toISOString(),imgLayer:{objects:[image.toObject()]},textLayer:{objects:[]},drawLayer:{objects:[]}};
