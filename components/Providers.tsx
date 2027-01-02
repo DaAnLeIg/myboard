@@ -4,7 +4,7 @@ import { LocaleProvider } from "../contexts/LocaleContext";
 import { AppearanceProvider } from "../contexts/AppearanceContext";
 import { LibraryModalProvider } from "../contexts/LibraryModalContext";
 import { SavedWorksRefreshProvider } from "../contexts/SavedWorksRefreshContext";
-import LibraryModal from "./LibraryModal";
+import { FamilyBoundary } from "./FamilyBoundary";
 import type { ReactNode } from "react";
 
 export function Providers({ children }: { children: ReactNode }) {
@@ -13,9 +13,9 @@ export function Providers({ children }: { children: ReactNode }) {
       <AppearanceProvider>
         <LibraryModalProvider>
           <SavedWorksRefreshProvider>
-            {children}
+            <FamilyBoundary>{children}</FamilyBoundary>
           </SavedWorksRefreshProvider>
-          <LibraryModal />
+
         </LibraryModalProvider>
       </AppearanceProvider>
     </LocaleProvider>

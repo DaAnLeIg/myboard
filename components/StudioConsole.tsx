@@ -73,6 +73,7 @@ export type { BoardChrome } from "../lib/boardTheme";
 export type BoardExportFormat = "png" | "jpeg" | "pdf" | "pdf-a4" | "pdf-a3";
 
 type StudioConsoleProps = {
+  localOnly?:boolean;
   roomRole:RoomRole;
   canSaveCopy:boolean;
   onAuthorizeCopy:()=>Promise<void>;
@@ -128,6 +129,7 @@ type StudioConsoleProps = {
 };
 
 export default function StudioConsole({
+  localOnly=false,
   roomRole,
   canSaveCopy,
   onAuthorizeCopy,
@@ -828,6 +830,7 @@ export default function StudioConsole({
     </div>
   );
 
+  if(localOnly)return <>{floatingMainTools}<input type="file" accept="image/*" hidden ref={fileInputRef} onChange={onFileChange}/></>;
   return (
     <>
       {roomRole!=="viewer"&&floatingMainTools}

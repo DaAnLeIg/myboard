@@ -1,114 +1,28 @@
 "use client";
-
-import Link from "next/link";
-import { useLocale } from "../contexts/LocaleContext";
-import { useAppearance } from "../contexts/AppearanceContext";
-import { getBoardTheme } from "../lib/boardTheme";
-import { cn } from "../utils/cn";
-
-export function PrivacyView() {
-  const { t, isUiRtl } = useLocale();
-  const { appearance } = useAppearance();
-  const { dark, ivory } = getBoardTheme(appearance);
-
-  return (
-    <main
-      className={cn(
-        "mx-auto min-h-screen max-w-2xl px-4 py-10 sm:px-6 sm:py-14",
-        ivory
-          ? "bg-[#eae5d6] text-stone-800"
-          : dark
-            ? "bg-zinc-950 text-zinc-200"
-            : "bg-gray-50 text-zinc-800",
-        isUiRtl && "text-right",
-      )}
-      dir={isUiRtl ? "rtl" : "ltr"}
-    >
-      <p
-        className={cn(
-          "mb-6 text-sm",
-          ivory ? "text-stone-600" : dark ? "text-zinc-400" : "text-zinc-500",
-        )}
-      >
-        <Link
-          href="/"
-          className={cn(
-            "underline underline-offset-2",
-            ivory ? "text-stone-800" : dark ? "text-zinc-200" : "text-zinc-700",
-          )}
-        >
-          {t("priv.back")}
-        </Link>
-      </p>
-      <h1
-        className={cn(
-          "text-2xl font-semibold tracking-tight sm:text-3xl",
-          ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900",
-        )}
-      >
-        {t("priv.title")}
-      </h1>
-      <p
-        className={cn("mt-2 text-sm", ivory ? "text-stone-600" : dark ? "text-zinc-400" : "text-zinc-500")}
-      >
-        {t("priv.appLine")}
-      </p>
-
-      <div
-        className={cn(
-          "mt-10 space-y-6 text-[15px] leading-relaxed",
-          ivory ? "text-stone-800" : dark ? "text-zinc-300" : "text-zinc-700",
-        )}
-      >
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.1h")}
-          </h2>
-          <p>{t("priv.1p")}</p>
-        </section>
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.2h")}
-          </h2>
-          <p>{t("priv.2p")}</p>
-        </section>
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.3h")}
-          </h2>
-          <p>{t("priv.3p")}</p>
-        </section>
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.4h")}
-          </h2>
-          <p>{t("priv.4p")}</p>
-        </section>
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.5h")}
-          </h2>
-          <p>{t("priv.5p")}</p>
-        </section>
-        <section>
-          <h2
-            className={cn("mb-2 text-base font-semibold", ivory ? "text-stone-900" : dark ? "text-zinc-100" : "text-zinc-900")}
-          >
-            {t("priv.6h")}
-          </h2>
-          <p>{t("priv.6p")}</p>
-        </section>
-      </div>
-    </main>
-  );
+import {useLocale} from "../contexts/LocaleContext";
+export function PrivacyView(){
+ const {locale}=useLocale();
+ const ru=locale==="ru";
+ const sections=ru?[
+ ["Кто отвечает за данные","MyBoard — приложение для рисования и совместной работы на Android и на сайте https://myboard-fawn.vercel.app/. Разработчик и контакт по вопросам конфиденциальности — Давид Андрей Левитан Игольник, yourandreyday@gmail.com."],
+ ["Личная тетрадь и дети","Для детей от 6 лет предусмотрена локальная тетрадь. Текст, рисунки и уменьшенные копии выбранных фото остаются на устройстве. В этом режиме нет приглашений, сетевой синхронизации и отправки работ. Дата рождения для открытия сетевого режима проверяется на устройстве, не сохраняется и не передаётся. Не оставляйте детям открытый сетевой сеанс. Нажмите на щит и отключите сетевой режим перед передачей устройства."],
+ ["Загрузка приложения","Сайт загружается через Vercel по HTTPS. Для доставки страниц и защиты от злоупотреблений сервер обрабатывает IP-адрес, время, запрошенный путь и технические сведения браузера. Ссылка на комнату может содержать её идентификатор. Приложение не использует рекламу, поведенческий анализ, рекламные идентификаторы и не продаёт данные."],
+ ["Сетевой режим для взрослых","Supabase создаёт анонимный идентификатор пользователя, обрабатывает подключение, права, ссылки-приглашения, присутствие и выбранный псевдоним. На сервере хранятся работы, текст, рисунки и облегчённые копии фотографий для восстановления и совместного доступа. Передача идёт по защищённым соединениям. Данные могут обрабатываться за пределами вашей страны, включая Республику Корея. Устройство также хранит настройки, данные сеанса и локальные черновики."],
+ ["Кто видит работу","Участники комнаты видят общую работу и имена участников. Владелец может отключить гостя и изменить его права. Не пересылайте личные ссылки. Даже при запрете сохранения возможны снимки экрана. При отправке через выбранное приложение оно получает передаваемый файл или ссылку и применяет собственную политику."],
+ ["Безопасность и жалобы","Не публикуйте личные сведения, угрозы, травлю, сексуальные или жестокие материалы. Щит открывает блокировку комнаты на устройстве и отправку жалоб. Для проверки сохраняются идентификаторы комнаты и пользователя, категория и время жалобы. Разработчик может проверить содержимое и ограничить доступ. Не присылайте фото детей или пароли в поддержку."],
+ ["Срок хранения и удаление","Локальные данные сохраняются до очистки данных приложения или сайта. Это может безвозвратно удалить работы и доступ к комнатам. Серверные работы и идентификаторы хранятся до удаления по подтверждённому запросу. Отзыв приглашения не удаляет работу. Журналы обрабатываются по срокам хостинга. Жалобы и переписка хранятся на время рассмотрения и выполнения юридических обязанностей. В закрытых резервных копиях данные могут оставаться до замены копии. Для доступа, исправления и удаления данных, в том числе детских, напишите разработчику. Укажите идентификатор комнаты без секретной части ссылки, если он известен. Может потребоваться проверка полномочий. Чужие сохранённые копии недоступны разработчику."]
+ ]:[
+ ["Who operates MyBoard","MyBoard is a drawing and collaboration app for Android and https://myboard-fawn.vercel.app/. The developer and privacy contact is David Andrey Levitan Igolnik, yourandreyday@gmail.com."],
+ ["Children and the local notebook","Children aged six and up use the on-device notebook. Drawings, text and reduced copies of chosen photos stay on this device. This mode has no invitations, room sync or sharing of work. The birth date used to check access to online mode is evaluated on the device, never stored or sent. Adults should tap the shield and turn off online access before handing the device to a child."],
+ ["Loading MyBoard","Vercel serves the app over HTTPS. To deliver pages and prevent abuse, hosting infrastructure processes IP addresses, request times, requested paths and browser information. A room URL may include a room identifier. MyBoard does not use advertising, behavioural analytics or advertising IDs, and does not sell data."],
+ ["Online rooms for adults","Supabase assigns an anonymous user ID and processes connections, invitations, permissions, presence and optional nicknames. It stores work including text, drawings and reduced copies of photos for recovery and collaboration. Connections are encrypted in transit. Processing may take place outside your country, including in South Korea. Preferences, session credentials and local drafts are also stored on your device."],
+ ["Who can see your work","People in a room can see its shared work and participant names. Owners can revoke guest access or change permissions. Keep invitation links private. Screenshots remain possible even if saving is disabled. When you choose an external app to share a file or link, that app receives the information you send under its own privacy policy."],
+ ["Safety and reports","Private information, threats, bullying, sexual material and violent content are prohibited. Use the shield to block a room on your device or report abuse. MyBoard stores the room and reporter IDs, reason category and time to investigate reports. The developer may review the room and restrict access. Do not email passwords or photos of children."],
+ ["Retention, access and deletion","Device data remains until app or site data is cleared. Clearing it can permanently remove work and room access. Online records and identifiers are retained until deletion upon a verified request. Revoking an invitation does not erase the board. Infrastructure logs follow provider retention schedules. Reports and support messages are kept while needed for investigation and legal obligations. Restricted backup copies may remain until replaced. To request access, correction or deletion, including for a child, email the developer. Include the room ID if known, without any invitation secret. We may verify your authority. We cannot delete copies other participants have saved."]
+ ];
+ return <main lang={ru?"ru":"en"} dir="ltr" className="mx-auto max-w-2xl bg-white p-6 text-stone-900">
+ <a href="/" className="underline">MyBoard</a><h1 className="mt-5 text-3xl font-semibold">{ru?"Политика конфиденциальности":"MyBoard Privacy Policy"}</h1>
+ <p className="mt-2">{ru?"2 января 2027 года":"Effective 2 January 2027"}</p>
+ {sections.map(([title,body])=><section key={title}><h2 className="mb-2 mt-6 text-xl font-semibold">{title}</h2><p className="leading-7">{body}</p></section>)}
+ <a className="my-6 block underline" href="mailto:yourandreyday@gmail.com">yourandreyday@gmail.com</a></main>;
 }

@@ -579,10 +579,10 @@ export function useRoomCollaboration({
   drawCanvasRef,
   boardContainerRef,
 }: UseRoomCollabInput) {
-  const [roomId] = useState(() => resolveRoomId());
+  const [roomId] = useState(() => enabled ? resolveRoomId() : "local-only");
   const [shareUrl, setShareUrl] = useState("");
   const clientIdRef = useRef(uuidv4());
-  const nameRef = useRef(guestLabel||getOrCreateDisplayName());
+  const nameRef = useRef(enabled?(guestLabel||getOrCreateDisplayName()):"");
   const colorRef = useRef(colorForClientId(clientIdRef.current));
   const isApplyingRemoteRef = useRef(false);
   const [roomFull, setRoomFull] = useState(false);

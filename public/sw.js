@@ -1,5 +1,5 @@
-const STATIC_CACHE = "myboard-static-v5";
-const RUNTIME_CACHE = "myboard-runtime-v5";
+const STATIC_CACHE = "myboard-static-v6-family";
+const RUNTIME_CACHE = "myboard-runtime-v6-family";
 const STATIC_ASSETS = ["/", "/manifest.json", "/icon-192.png", "/icon-512.png", "/privacy", "/library"];
 
 self.addEventListener("install", (event) => {

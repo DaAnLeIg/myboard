@@ -144,6 +144,7 @@ function findFontSizeApplyRange(
 
 type CanvasProps = {
   selectedDrawingId?: string | null;
+  localPage?: number;
   roomRole: RoomRole;
   inviteId?:string;
   guestLabel?:string;
@@ -151,7 +152,8 @@ type CanvasProps = {
 
 type EditableTextObject = fabric.IText | fabric.Textbox;
 
-export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,guestLabel }: CanvasProps) {
+export default function Canvas({ selectedDrawingId = null,localPage,roomRole,inviteId,guestLabel }: CanvasProps) {
+  const localOnly=localPage!==undefined;
   const isOwner=roomRole==="owner",canEdit=roomRole!=="viewer";
   const boardContainerRef = useRef<HTMLDivElement | null>(null);
   const boardSectionRef = useRef<HTMLElement | null>(null);
@@ -237,7 +239,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
 
   const { roomId: collabRoomId, isApplyingRemoteRef, roomFull, cursors, participants: collabParticipants,presence:collabPresence } =
     useRoomCollaboration({
-      enabled: true,
+      enabled: !localOnly,
       role:roomRole,
       inviteId,guestLabel,
       canvasesReady,
@@ -250,10 +252,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
 
   const searchParams = useSearchParams();
   const idFromUrl = searchParams.get("id") ?? searchParams.get("drawing");
-  const drawingIdToLoad = isOwner ? selectedDrawingId ?? idFromUrl ?? null : null;
+  const drawingIdToLoad = !localOnly && isOwner ? selectedDrawingId ?? idFromUrl ?? null : null;
   // The URL's room and saved drawing have separate identities; no global "default".
-  const localSnapshotId = `draft:${collabRoomId}`;
-  const workroom=useWorkroom(collabRoomId,roomRole,secureEnabled);
+  const localSnapshotId = localOnly ? "family-local:"+localPage : `draft:${collabRoomId}`;
+  const workroom=useWorkroom(collabRoomId,roomRole,secureEnabled&&!localOnly);
   const [projectsOpen,setProjectsOpen]=useState(false);
   const canSaveCopy=isOwner||(secureEnabled&&workroom.copyAllowed);
   const verifyCopy=async()=>{if(!isOwner&&(!secureEnabled||await secureApi.workroom(collabRoomId,"copy_permission")!==true))throw Error("Copy not permitted");};
@@ -789,7 +791,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
   );
 
   const applyHistoryTransition=useCallback(async(from:CanvasSnapshot,to:CanvasSnapshot)=>{
-    if(!secureEnabled){await loadDrawing(JSON.parse(JSON.stringify(to)) as CanvasSnapshot,{skipHistorySeed:true});return;}
+    if(localOnly||!secureEnabled){await loadDrawing(JSON.parse(JSON.stringify(to)) as CanvasSnapshot,{skipHistorySeed:true});return;}
     const img=imgCanvasRef.current,text=textCanvasRef.current,draw=drawCanvasRef.current;
     if(!img||!text||!draw)throw Error("Board unavailable");
     const {snapshot,changes}=secureHistoryTransition(snapshotFromCanvases(img,text,draw),from,to,collabRoomId);
@@ -1484,13 +1486,13 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
         if (cancelled) return;
         if (local) {
           // Private rooms hydrate objects from the authoritative server only. A stale device cache must not overwrite them.
-          if(!secureEnabled)await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
+          if(localOnly||!secureEnabled)await loadDrawing(local.snapshot, { isCancelled: () => cancelled });
           const info = await db.projects.get(localSnapshotId);
           const restoredName=local.savedName||info?.name;
           if (!cancelled && restoredName) setDefaultWorkName(restoredName);
           return;
         }
-        if(secureEnabled)return; // Secure rooms never load cloud content from legacy public tables.
+        if(localOnly||secureEnabled)return; // Secure rooms never load cloud content from legacy public tables.
         if (drawingIdToLoad && navigator.onLine) {
           const drawing = await getDrawingById(drawingIdToLoad);
           if (cancelled) return;
@@ -1553,9 +1555,10 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
     };
     const visibility=()=>{if(document.visibilityState==="hidden")onPageHide();};
     window.addEventListener("pagehide", onPageHide);
+    window.addEventListener("myboard-family-flush",onPageHide);
     window.addEventListener("offline",onPageHide);
     document.addEventListener("visibilitychange",visibility);
-    return () => {window.removeEventListener("pagehide", onPageHide);window.removeEventListener("offline",onPageHide);document.removeEventListener("visibilitychange",visibility);};
+    return () => {window.removeEventListener("myboard-family-flush",onPageHide);window.removeEventListener("pagehide", onPageHide);window.removeEventListener("offline",onPageHide);document.removeEventListener("visibilitychange",visibility);};
   }, [saveDraftSnapshot, persistSnapshotLocally, snapshotFromCanvases]);
 
   useEffect(() => {
@@ -1848,7 +1851,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
     beginNetworkOp();
     try {
       await insertImageFromFile(file, imgCanvas, {
-        ...(secureEnabled?{uploadPrivate:(f:File)=>secureApi.uploadMedia(collabRoomId,f)}:{}),
+        ...(localOnly?{uploadPrivate:async()=>""}:secureEnabled?{uploadPrivate:(f:File)=>secureApi.uploadMedia(collabRoomId,f)}:{}),
         getBoardContainerWidth: () => boardContainerRef.current?.clientWidth ?? 0,
         getFallbackCanvasWidth: () => Math.floor(window.innerWidth * 0.8),
         onRecalcHeight: () => recalcDocumentHeightRef.current?.(),
@@ -1894,7 +1897,7 @@ export default function Canvas({ selectedDrawingId = null,roomRole,inviteId,gues
         appearance.comfort ? "bg-[#eae5d6]" : appearance.inverted ? "bg-zinc-950" : "bg-gray-50",
       )}
     >
-      <StudioConsole
+      <StudioConsole localOnly={localOnly}
         roomRole={roomRole}
         canSaveCopy={canSaveCopy}
         onAuthorizeCopy={verifyCopy}

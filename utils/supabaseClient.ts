@@ -21,6 +21,19 @@ const clientFetch: typeof fetch = async (input, init) => {
   return fetch(input, { ...init, headers });
 };
 
-export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+const connect = () => createClient(supabaseUrl, supabaseAnonKey, {
   global: { fetch: clientFetch },
+});
+
+// Do not initialize auth, storage or realtime while a local notebook is open.
+let client: ReturnType<typeof connect> | undefined;
+let allowed=false;
+export function allowOnline(){allowed=true;}
+export const supabase = new Proxy({} as ReturnType<typeof connect>,{
+  get(_target,key){
+    if(!allowed) throw new Error("Online access is off");
+    const active=client??=connect();
+    const value=Reflect.get(active,key,active);
+    return typeof value==="function"?value.bind(active):value;
+  }
 });
